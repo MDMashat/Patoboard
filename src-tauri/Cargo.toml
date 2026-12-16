@@ -1,0 +1,47 @@
+[package]
+name = "patoboard"
+version = "0.0.1"
+description = "Patoboard: a whiteboard with a local AI"
+authors = ["Mouhamad D. Mashat"]
+edition = "2021"
+license = "Apache-2.0"
+
+[lib]
+name = "patoboard_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tiny_http = "0.12"
+trash = "5"
+tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+# Notices changes to boards made outside the app.
+notify = "8"
+# Built-in git for board history. No network features: the history never leaves the Mac.
+git2 = { version = "0.20", default-features = false }
+# AI: talking to the local engine, downloads from Hugging Face / GitHub, checksums.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+tokio = { version = "1", features = ["sync", "time", "rt"] }
+sha2 = "0.10"
+# Reading board XML for the AI's summary.
+roxmltree = "0.20"
+# Text from PDFs, for the AI and project search.
+pdf-extract = "0.9"
+# Zipping a project for export, and unpacking the AI engine's download (on every system).
+zip = { version = "2", default-features = false, features = ["deflate"] }
+# PDF export: the board's PNG, placed on a PDF page (same code on every system).
+png = "0.17"
+flate2 = "1"
+
+# Voice input: speech to text with whisper.cpp, fully offline. On a Mac it runs on the GPU
+# (Metal); on Linux and Windows on the CPU.
+[target.'cfg(target_os = "macos")'.dependencies]
+whisper-rs = { version = "0.15", features = ["metal"] }
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+whisper-rs = "0.15"

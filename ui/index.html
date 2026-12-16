@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Patoboard</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app" id="app">
+
+  <main class="stage" id="stage">
+    <iframe id="board-frame" aria-label="Whiteboard"
+      data-src="editor/index.html?embed=1&amp;proto=json&amp;spin=1&amp;configure=1&amp;noExitBtn=1&amp;noSaveBtn=1&amp;saveAndExit=0&amp;stealth=1&amp;pwa=0&amp;libraries=1"></iframe>
+    <div class="overlay" id="overlay">
+        <svg class="trail"><line id="trail-line" x1="0" y1="0" x2="0" y2="0"></line></svg>
+        <div class="ai-cursor" id="ai-cursor">
+          <svg width="22" height="22" viewBox="0 0 24 24"><path d="M4 2l16 9-7 2-3 7z"></path></svg>
+          <span class="ai-tag"><span class="ai-label" id="ai-label">AI</span><button class="ai-cursor-stop" id="ai-cursor-stop" title="Stop the AI (Esc)" aria-label="Stop the AI"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"></rect></svg>Stop</button></span>
+        </div>
+      </div>
+    <div class="empty" id="empty" hidden></div>
+  </main>
+
+  <!-- Floating controls over the board, between the two panels. -->
+  <div class="board-ui" id="board-ui">
+    <div class="toprow">
+      <button class="glass float-btn" id="show-projects" title="Show projects (⌘1)" aria-label="Show projects"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"></rect><path d="M9 4v16"></path></svg></button>
+      <button class="glass back-btn" id="board-back" hidden></button>
+      <span class="spacer"></span>
+      <nav class="glass tabs" id="tabs" aria-label="Boards"></nav>
+      <span class="spacer"></span>
+      <button class="glass kbar" id="open-palette" aria-label="Search or ask (⌘K)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"></circle><path d="M16 16l4.5 4.5"></path></svg><span>Search or ask…</span><kbd>⌘K</kbd></button>
+      <div class="glass island actions" id="board-actions">
+        <button class="icon-btn" id="present" disabled aria-label="Present this board" data-tip="Present · ⌥⌘P"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5l12 7-12 7z"></path></svg></button>
+        <button class="icon-btn" id="open-history" disabled aria-label="Board history" data-tip="History"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 103-6.7L3 8"></path><path d="M3 3v5h5M12 7v5l3 2"></path></svg></button>
+        <button class="icon-btn" id="show-chat" aria-label="Show chat" data-tip="Chat · ⌘2"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"></rect><path d="M15 4v16"></path></svg></button>
+      </div>
+    </div>
+    <div class="banner" id="banner" role="alert" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 8v5M12 16.5v.5"></path></svg>
+        <span>This board was changed outside Patoboard.</span>
+        <button class="banner-primary" id="banner-reload">Reload</button>
+        <button class="banner-secondary" id="banner-keep">Keep mine</button>
+      </div>
+    <section class="preview" id="preview" aria-label="File preview" hidden>
+        <header class="preview-head">
+          <span class="preview-name" id="preview-name"></span>
+          <span class="preview-meta" id="preview-meta"></span>
+          <span class="spacer"></span>
+          <button class="ghost-btn small" id="preview-edit" hidden>Edit</button>
+          <button class="ghost-btn small" id="preview-save" hidden>Save</button>
+          <button class="ghost-btn small" id="preview-web" title="Open the page in your browser" hidden>Open page ↗</button>
+          <button class="ghost-btn small" id="preview-open" title="Open in its own app">Open</button>
+          <button class="icon-btn small" id="preview-reveal" title="Show in Finder" aria-label="Show in Finder">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h7l2 2h9v11H3z"></path></svg>
+          </button>
+          <button class="icon-btn small" id="preview-close" title="Close preview" aria-label="Close preview">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+          </button>
+        </header>
+        <div class="preview-body" id="preview-body"></div>
+      </section>
+    <div class="glass island ai-island" id="ai-island" hidden>
+      <span class="live-dot"></span><strong>AI is editing this board</strong>
+      <button class="btn-soft" id="ai-stop" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"></rect></svg>Stop</button>
+      <button class="btn-soft" id="ai-undo" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5"></path><path d="M4 9h10a6 6 0 010 12h-3"></path></svg>Undo AI edit</button>
+    </div>
+    <div class="botrow">
+      <div class="glass island" id="undo-island">
+        <button class="icon-btn" id="undo" title="Undo (⌘Z)" aria-label="Undo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5"></path><path d="M4 9h10a6 6 0 010 12h-3"></path></svg></button>
+        <button class="icon-btn" id="redo" title="Redo (⇧⌘Z)" aria-label="Redo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 14l5-5-5-5"></path><path d="M20 9H10a6 6 0 000 12h3"></path></svg></button>
+        <span class="saved" id="status" role="status"></span>
+      </div>
+      <div class="glass island tools" id="tools" role="toolbar" aria-label="Drawing tools">
+        <button class="icon-btn" data-tool="select" aria-pressed="true" title="Select (V)" aria-label="Select"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3l13 8-6 1.5L9 19z"></path></svg></button>
+        <span class="div"></span>
+        <button class="icon-btn" data-tool="rect" title="Rectangle (R)" aria-label="Rectangle"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6" width="16" height="12" rx="2.5"></rect></svg></button>
+        <button class="icon-btn" data-tool="ellipse" title="Ellipse (O)" aria-label="Ellipse"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="12" rx="8.5" ry="6.5"></ellipse></svg></button>
+        <button class="icon-btn" data-tool="arrow" title="Arrow (A)" aria-label="Arrow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19L19 5M10 5h9v9"></path></svg></button>
+        <button class="icon-btn" data-tool="text" title="Text (T)" aria-label="Text"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6V4h14v2M12 4v16M9 20h6"></path></svg></button>
+        <button class="icon-btn" data-tool="sticky" title="Sticky note (S)" aria-label="Sticky note"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v11l-5 5H4z"></path><path d="M15 20v-5h5"></path></svg></button>
+        <button class="icon-btn" data-tool="pen" title="Pen (P)" aria-label="Pen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4L16 5l3 3L8 19z"></path><path d="M14 7l3 3"></path></svg></button>
+        <span class="div"></span>
+        <button class="icon-btn" id="toggle-format" aria-pressed="false" title="Style of the selection" aria-label="Style panel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 100 18c1 0 1.5-.8 1.5-1.6 0-1.2-1-1.4-1-2.4 0-.8.6-1.5 1.5-1.5H16a5 5 0 005-5c0-4.1-4-7.5-9-7.5z"></path><circle cx="7.5" cy="11" r="1"></circle><circle cx="10.5" cy="7" r="1"></circle><circle cx="15" cy="7.5" r="1"></circle></svg></button>
+        <button class="insert" id="insert" title="Insert: files, notes, shapes" aria-label="Insert" aria-haspopup="menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></button>
+      </div>
+      <div class="glass island zoom" id="zoom-island">
+        <button class="icon-btn" id="zoom-out" title="Zoom out (⌘−)" aria-label="Zoom out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12"></path></svg></button>
+        <button class="zoom-pct" id="zoom-pct" title="Fit the board (click again for 100%)">100%</button>
+        <button class="icon-btn" id="zoom-in" title="Zoom in (⌘+)" aria-label="Zoom in"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6v12M6 12h12"></path></svg></button>
+      </div>
+    </div>
+  </div>
+
+  <aside class="glass projects" id="projects-panel" aria-label="Projects">
+    <div class="resize-handle" id="resize-projects" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the projects panel" title="Drag to resize · double-click for the default width"></div>
+    <div class="side-top" data-tauri-drag-region>
+      <span class="spacer" data-tauri-drag-region></span>
+      <button class="icon-btn" id="toggle-projects" title="Hide projects (⌘1)" aria-label="Hide projects"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"></rect><path d="M9 4v16"></path></svg></button>
+    </div>
+    <div class="sect">
+      <span>Projects</span>
+      <button class="icon-btn small" id="add-project" title="Open a folder as a project" aria-label="Open a folder as a project"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h7l2 2h9v11H3z"></path><path d="M12 11v5M9.5 13.5h5"></path></svg></button>
+    </div>
+    <div class="project-list" id="project-list"></div>
+    <div class="side-foot">
+      <button class="foot-btn" id="open-settings" title="Settings (⌘,)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M12 2v3M12 19v3M4.9 4.9L7 7M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"></path></svg><span>Settings</span><kbd>⌘,</kbd></button>
+    </div>
+  </aside>
+
+  <section class="glass chat" id="chat-panel" aria-label="AI chat">
+    <div class="resize-handle" id="resize-chat" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the AI panel" title="Drag to resize · double-click for the default width"></div>
+    <div class="chat-head" data-tauri-drag-region>
+      <div class="ptabs" role="tablist" aria-label="AI panel">
+        <button role="tab" id="tab-chat" data-tab="chat" aria-selected="true" title="Chat (⌘L)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6a2 2 0 012-2h12a2 2 0 012 2v9a2 2 0 01-2 2H9l-5 4z"></path></svg><span>Chat</span></button>
+        <button role="tab" id="tab-format" data-tab="format" aria-selected="false" title="Format the selection"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"></path><circle cx="16" cy="7" r="2"></circle><circle cx="10" cy="17" r="2"></circle></svg><span>Format</span></button>
+        <button role="tab" id="tab-history" data-tab="history" aria-selected="false" title="Board history"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 102.6-6.1L3.5 8.5"></path><path d="M3.5 4v4.5H8M12 7.5V12l3 2"></path></svg><span>History</span></button>
+        <button role="tab" id="tab-assets" data-tab="assets" aria-selected="false" title="Project assets: the files on your boards"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h7l2 2h9v11H3z"></path></svg><span>Assets</span></button>
+      </div>
+      <span class="spacer"></span>
+      <button class="icon-btn" id="toggle-chat" title="Hide chat (⌘2)" aria-label="Hide chat"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"></rect><path d="M15 4v16"></path></svg></button>
+    </div>
+    <div class="pview" id="view-format" hidden></div>
+    <div class="pview" id="view-history" hidden>
+      <div class="pview-head"><strong id="history-title">Board history</strong><span class="muted small" id="history-board"></span></div>
+      <ol class="versions" id="versions"></ol>
+      <div class="version-detail" id="version-detail"></div>
+    </div>
+    <div class="pview" id="view-assets" hidden></div>
+    <div class="messages" id="messages"></div>
+    <form class="composer" id="composer">
+      <label class="visually-hidden" for="chat-input">Message</label>
+      <textarea id="chat-input" rows="2" placeholder="Ask about the board…" disabled></textarea>
+      <div class="crow">
+        <button type="button" class="cpill" id="model-pill" title="The AI model" aria-haspopup="menu"><span class="model-dot" id="model-dot"></span><span id="model-name">No model</span><span class="model-state" id="model-state"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"></path></svg></button>
+        <div class="scope-switch" id="scope-switch" role="radiogroup" aria-label="What the AI can read">
+          <button type="button" role="radio" id="scope-board" aria-checked="true">Board<span class="scope-n" id="scope-n"></span></button>
+          <button type="button" role="radio" id="scope-all" aria-checked="false">+ Files</button>
+        </div>
+        <span class="spacer"></span>
+        <button type="button" class="icon-btn small" id="new-topic" title="New topic (⌘N): the AI starts fresh" aria-label="New topic" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h5M15 12h5"></path><path d="M12 9v6M9 12h6"></path></svg></button>
+        <button class="send" id="send" aria-label="Send" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"></path></svg></button>
+      </div>
+    </form>
+  </section>
+</div>
+
+<div class="menu" id="menu" role="menu" hidden></div>
+
+<div class="modal-back" id="settings" hidden>
+  <section class="modal settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <header class="modal-head">
+      <h2 id="settings-title">Settings</h2>
+      <span class="spacer"></span>
+      <button class="icon-btn small" id="settings-close" aria-label="Close">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+      </button>
+    </header>
+    <div class="modal-body">
+      <nav class="settings-nav" id="settings-nav" aria-label="Settings sections"></nav>
+      <div class="settings-body" id="settings-body"></div>
+    </div>
+  </section>
+</div>
+
+<div class="modal-back" id="newboard" hidden>
+  <section class="modal newboard-modal" role="dialog" aria-modal="true" aria-labelledby="newboard-title">
+    <header class="modal-head">
+      <h2 id="newboard-title">New board</h2>
+      <span class="spacer"></span>
+      <button class="icon-btn small" id="newboard-close" aria-label="Close">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+      </button>
+    </header>
+    <form class="newboard-body" id="newboard-form">
+      <label class="nb-label nb-ai" for="nb-describe"><span class="duck"></span>Describe it, and the AI draws it</label>
+      <textarea class="text-area" id="nb-describe" rows="2" placeholder="A SWOT for a coffee delivery app" dir="auto"></textarea>
+      <label class="nb-label" for="nb-name">Name</label>
+      <input class="text-input" id="nb-name" placeholder="Board name (optional when you describe it)" autocomplete="off">
+      <span class="nb-label">…or start from</span>
+      <div class="templates" id="nb-templates" role="radiogroup" aria-label="Template"></div>
+      <div class="set-row end">
+        <span class="muted small" id="nb-status"></span>
+        <button type="button" class="ghost-btn" id="nb-cancel">Cancel</button>
+        <button type="submit" class="primary small" id="nb-create">Create board</button>
+      </div>
+    </form>
+  </section>
+</div>
+
+<div class="modal-back setup-back" id="setup" hidden>
+  <section class="setup" role="dialog" aria-modal="true" aria-label="Welcome to Patoboard" id="setup-body"></section>
+</div>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

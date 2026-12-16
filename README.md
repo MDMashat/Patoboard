@@ -1,0 +1,123 @@
+# Patoboard
+
+A whiteboard for your ideas, with an AI that runs entirely on your computer.
+
+Open any folder as a project, think on an infinite board, and ask Pato, the AI, to draw
+flowcharts, mind maps and processes, explain what's on the board, or change it for you.
+Your boards and conversations stay on your computer: the AI model runs locally. (Only if you turn
+it on, the Wikipedia look-up sends search words; links you paste are fetched.)
+
+![Patoboard: the AI drew a café ordering flow, then added a payment check when asked](docs/screenshot.jpg)
+
+**Status:** early (version 0.0.1). Used day to day on macOS; Linux and Windows are built and tested
+by the Build workflow, but have had little real use yet. Expect rough edges.
+
+## What it does
+
+- **A board per idea.** Projects are ordinary folders; each can hold several boards. Files in the
+  folder (PDFs, notes, images, code) can be put on the board and previewed.
+- **An AI that draws.** "Design a flowchart of how a payment works", "add a Cancel step after
+  the check", "turn this box into a database". It plans the diagram, picks shapes by meaning
+  (decisions, databases, people…), and you watch its cursor draw. One click undoes its changes.
+- **An AI that reads.** It sees the board (shapes, their kinds, colours and connections), what
+  you selected, your project's files and, if you allow it, Wikipedia. It cites what it used.
+- **Arabic and English**, with a full right-to-left layout.
+- **Voice input** (Whisper, offline) and **pictures**: a vision model describes an image or
+  a selection for the main model.
+- **History** of every board, **presentation mode**, **templates**, **export** (PNG, SVG, PDF,
+  board files) and a **⌘K** menu for everything.
+- **Claude Code / MCP:** an optional local MCP server lets agents such as Claude Code read and
+  edit your boards (off by default, protected by a token).
+
+## Requirements
+
+- **macOS** (Apple Silicon recommended: the AI runs on the GPU through Metal), **Linux** or
+  **Windows 10/11**. On Linux and Windows the AI and voice input run on the CPU, which is
+  slower; a recent processor and the smaller models work best.
+- Memory for the model you choose:
+
+  | Model | Download | Memory |
+  |---|---|---|
+  | Qwen3 4B | 2.5 GB | 8 GB or more |
+  | Qwen3 8B (recommended) | 5 GB | 16 GB or more |
+  | Qwen3 14B | 9 GB | 32 GB or more |
+  | Qwen2.5-VL 3B / 7B (for pictures) | 2–6 GB | 8 / 16 GB |
+
+  Models already downloaded by Ollama, LM Studio or other local AI apps are found and used as
+  they are, with no second download.
+
+## Build and run
+
+You need [Rust](https://rustup.rs) and CMake (for the speech-to-text engine), plus:
+
+- **macOS:** Xcode's command line tools (`xcode-select --install`) and `brew install cmake`.
+- **Linux** (Debian/Ubuntu names):
+  `sudo apt install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev build-essential cmake pkg-config clang libclang-dev`.
+  Paste from Patoboard's own right-click menu uses `wl-paste` (Wayland) or `xclip`/`xsel` (X11).
+- **Windows:** Visual Studio Build Tools (C++), CMake and LLVM (for `libclang`). The WebView2
+  runtime comes with Windows 10/11.
+
+```bash
+git clone <this repository> patoboard
+cd patoboard/src-tauri
+cargo run                          # opens the last project, or "Start with a folder"
+cargo run -- ~/Desktop/my-project  # opens that folder as a project
+```
+
+The first run asks which AI model to use and downloads it if needed (the AI engine,
+llama.cpp's `llama-server`, is downloaded the same way when your computer doesn't already have one).
+
+To build an installable app (a `.app` and `.dmg` on macOS, `.deb`, `.rpm` and `.AppImage` on
+Linux, an `.msi` and `.exe` installer on Windows):
+
+```bash
+cargo install tauri-cli --version "^2"
+cd src-tauri && cargo tauri build
+```
+
+The result is unsigned, so macOS and Windows ask you to confirm before opening it the first time.
+
+## Where things are stored
+
+- A project's boards, conversation and history live in a hidden `.pboard/` folder inside the
+  project's folder. Your own files are never changed unless you ask.
+- Models, settings and the list of projects: `~/Library/Application Support/Patoboard/` (macOS),
+  `~/.local/share/Patoboard/` (Linux), `%APPDATA%\Patoboard\` (Windows).
+
+## Tests
+
+```bash
+cd src-tauri && cargo test --lib
+```
+
+The [Build](.github/workflows/build.yml) workflow builds and tests on macOS, Linux and Windows on every push.
+
+Slower tests that need a real model or the network are skipped by default; for example, a set of
+everyday requests (flowcharts, mind maps, questions, edits, Arabic) checked against a model:
+
+```bash
+PATOBOARD_MODEL_PATH=/path/to/model.gguf cargo test --lib real_scenarios -- --ignored --nocapture
+```
+
+## Project layout
+
+| Path | What it is |
+|---|---|
+| `src-tauri/src/` | The app's core in Rust: projects, boards, history, the AI agent and its tools, models, MCP |
+| `ui/` | The window: plain HTML, CSS and JavaScript (`ui/js/app.js` is the entry point) |
+| `ui/editor/` | The board editor's runtime files, copied by `scripts/vendor-editor.sh` |
+| `design/logo-mdi/` | Sources of the duck and the app icon |
+| `docs/DEVELOPMENT.md` | How it was built, phase by phase, and what testing found |
+
+## Licence and credits
+
+Patoboard is made by Mouhamad D. Mashat, written together with [Claude Code](https://claude.com/claude-code), and
+released under the [Apache License 2.0](LICENSE).
+
+It builds on open-source work, listed in [NOTICE](NOTICE) and in Settings → About: the board
+editor is [draw.io](https://github.com/jgraph/drawio) (Apache-2.0), the duck comes from
+[Material Design Icons](https://pictogrammers.com) (Apache-2.0), the AI runs on
+[llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT), speech-to-text is
+[whisper.cpp](https://github.com/ggml-org/whisper.cpp) (MIT), and the app framework is
+[Tauri](https://tauri.app) (MIT / Apache-2.0). When [Atomic Chat](https://atomic.chat)
+(Apache-2.0) is installed, its AI engine and models are reused.

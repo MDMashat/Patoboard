@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" role="img" aria-label="Patoboard duck, swimming">
+  <!-- Duck: "duck" from Material Design Icons by Pictogrammers (Apache 2.0, see LICENSE-mdi.txt).
+       Animated for Patoboard: the eye blinks, the tail wags, the duck bobs as if swimming. -->
+  <style>
+    :root { color: #EDEBE7; }
+    .duck  { fill: currentColor; }
+    /* Swimming: a gentle bob with a little pitch. */
+    .swim  { transform-origin: 13px 21px; animation: bob 3.6s ease-in-out infinite; }
+    @keyframes bob {
+      0%, 100% { transform: translateY(0.25px)  rotate(1.2deg); }
+      25%      { transform: translateY(-0.35px) rotate(0deg); }
+      50%      { transform: translateY(-0.7px)  rotate(-1.4deg); }
+      75%      { transform: translateY(-0.3px)  rotate(0deg); }
+    }
+    @media (prefers-reduced-motion: reduce) { .swim { animation: none; } }
+  </style>
+  <defs>
+    <!-- The eye is a hole in the body, cut by this mask so it can blink. -->
+    <mask id="eye-hole" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
+      <rect x="0" y="0" width="24" height="24" fill="#fff"/>
+      <ellipse cx="8.5" cy="6.5" rx="1.5" ry="1.5" fill="#000">
+        <!-- A blink, then a quick double blink: 5.2 s loop. -->
+        <animate attributeName="ry" dur="5.2s" repeatCount="indefinite"
+          values="1.5;1.5;0.15;1.5;1.5;0.15;1.5;0.15;1.5;1.5"
+          keyTimes="0;0.46;0.48;0.5;0.88;0.9;0.92;0.94;0.96;1"/>
+      </ellipse>
+    </mask>
+  </defs>
+  <g class="swim">
+    <path class="duck" mask="url(#eye-hole)" d="M10,2A5,5 0 0,1 15,7C15,8.7 14.15,10.2 12.86,11.1C14.44,11.25 16.22,11.61 18,12.5C21,14 22,12 22,12C22,12 21,21 15,21H9C9,21 4,21 4,16C4,13 7,12 6,10C2,10 2,6.5 2,6.5C3,7 4.24,7 5,6.65C5.19,4.05 7.36,2 10,2Z">
+      <!-- The tail tip flicks up, dips and settles: 1.8 s loop. -->
+      <animate attributeName="d" dur="1.8s" repeatCount="indefinite" calcMode="spline"
+        values="M10,2A5,5 0 0,1 15,7C15,8.7 14.15,10.2 12.86,11.1C14.44,11.25 16.22,11.61 18,12.5C21,14 22,12 22,12C22,12 21,21 15,21H9C9,21 4,21 4,16C4,13 7,12 6,10C2,10 2,6.5 2,6.5C3,7 4.24,7 5,6.65C5.19,4.05 7.36,2 10,2Z;M10,2A5,5 0 0,1 15,7C15,8.7 14.15,10.2 12.86,11.1C14.44,11.25 16.22,11.61 18,12.5C21,13.5 22.4,10.7 22.4,10.7C22.4,10.7 21,21 15,21H9C9,21 4,21 4,16C4,13 7,12 6,10C2,10 2,6.5 2,6.5C3,7 4.24,7 5,6.65C5.19,4.05 7.36,2 10,2Z;M10,2A5,5 0 0,1 15,7C15,8.7 14.15,10.2 12.86,11.1C14.44,11.25 16.22,11.61 18,12.5C21,14.3 21.9,12.8 21.9,12.8C21.9,12.8 21,21 15,21H9C9,21 4,21 4,16C4,13 7,12 6,10C2,10 2,6.5 2,6.5C3,7 4.24,7 5,6.65C5.19,4.05 7.36,2 10,2Z;M10,2A5,5 0 0,1 15,7C15,8.7 14.15,10.2 12.86,11.1C14.44,11.25 16.22,11.61 18,12.5C21,14 22,12 22,12C22,12 21,21 15,21H9C9,21 4,21 4,16C4,13 7,12 6,10C2,10 2,6.5 2,6.5C3,7 4.24,7 5,6.65C5.19,4.05 7.36,2 10,2Z" keyTimes="0;0.3;0.6;1"
+        keySplines="0.45 0 0.55 1;0.45 0 0.55 1;0.45 0 0.55 1"/>
+    </path>
+  </g>
+</svg>

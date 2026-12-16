@@ -1,0 +1,24 @@
+# Build output
+src-tauri/target/
+src-tauri/gen/
+
+# macOS
+.DS_Store
+
+# Design drafts that weren't chosen (design/logo-mdi holds the duck and icon in use)
+design/logo/
+design/logo-v2/
+
+# Editors and local tools
+.vscode/
+.idea/
+*.swp
+.claude/
+
+# Windows and Linux leftovers, local secrets, logs
+Thumbs.db
+desktop.ini
+*~
+.env
+.env.*
+*.log

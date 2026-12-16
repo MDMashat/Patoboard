@@ -1,0 +1,35 @@
+Patoboard
+Copyright 2026 Mouhamad D. Mashat
+Written with Claude Code (Anthropic).
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product includes software developed by others:
+
+- The board editor (ui/editor/) is draw.io / diagrams.net by JGraph Ltd,
+  Apache License 2.0 (see ui/editor/LICENSE), version in ui/editor/VERSION.
+  Its runtime files are included unmodified, except ui/editor/index.html:
+  the loading screen's logo is removed, the loading screen is hidden and the
+  page title changed (see scripts/vendor-editor.sh). The editor's bundled
+  libraries (for example Mermaid, PlantUML, MathJax and jQuery) are under
+  their own open-source licences, as listed by the editor's project.
+
+- The duck (ui/img/duck*.svg and the app icon) is based on the "duck" icon
+  from Material Design Icons by Pictogrammers, Apache License 2.0
+  (see ui/img/LICENSE-mdi.txt). Animated and recoloured for Patoboard.
+
+- whisper.cpp (MIT), compiled into the app through the whisper-rs crate,
+  turns speech into text. Its Whisper models (MIT, by OpenAI) are downloaded
+  when the user turns voice input on.
+
+- Tauri (MIT / Apache License 2.0) is the app framework. It and the other
+  Rust crates in src-tauri/Cargo.toml are compiled into the app under their
+  own licences.
+
+Software used at run time, not included in this repository:
+
+- llama.cpp (MIT) runs the AI models. Patoboard downloads its llama-server
+  from the project's GitHub releases, or uses a copy another app installed
+  (for example Atomic Chat, Apache License 2.0).
+- The Qwen AI models (Apache License 2.0) are downloaded from Hugging Face
+  when the user chooses them.

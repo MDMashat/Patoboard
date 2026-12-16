@@ -1,0 +1,6 @@
+<!doctype html><meta charset="utf-8"><style>body{margin:0;padding:16px;background:#f5f1ea;font:12px -apple-system,system-ui;color:#1d1b18}.r{display:flex;gap:10px}.f{text-align:center}iframe{width:150px;height:150px;border:1px solid #e2dccf;border-radius:10px;background:#fff}</style>
+<b>Patoboard duck: frames (tail 1.8 s · bob 3.6 s · blink 5.2 s)</b><div class="r" id="r"></div>
+<script>
+const T=[[0,'start'],[0.54,'tail up'],[1.08,'tail down'],[1.8,'bob high'],[2.496,'blink'],[4.68,'double blink']];
+for(const [t,l] of T){const d=document.createElement('div');d.className='f';const f=document.createElement('iframe');f.src='duck-swim.svg';f.onload=()=>{const s=f.contentDocument.documentElement;s.setAttribute('width','140');s.setAttribute('height','140');s.pauseAnimations();s.setCurrentTime(t);f.contentDocument.getAnimations().forEach(a=>{a.pause();a.currentTime=t*1000});};d.append(f,Object.assign(document.createElement('div'),{textContent:`${t}s · ${l}`}));document.getElementById('r').append(d);}
+</script>
