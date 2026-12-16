@@ -19,6 +19,7 @@ mod voice;
 mod watch;
 mod web;
 mod websearch;
+mod scholar;
 mod wikidata;
 mod mcp;
 
@@ -408,6 +409,50 @@ fn open_url(app: AppHandle, url: String) -> CmdResult<()> {
     app.opener().open_url(url, None::<&str>).map_err(err)
 }
 
+/// Where Patoboard is published.
+const REPO: &str = "MDMashat/Patoboard";
+
+/// This app's version.
+#[tauri::command]
+fn app_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
+/// The newest release on GitHub, and whether it is newer than this app. Only asks GitHub
+/// (no data about you is sent); an app without releases yet says it is up to date.
+#[tauri::command]
+async fn check_update() -> CmdResult<serde_json::Value> {
+    let client = web::client(12)?;
+    let resp = client
+        .get(format!("https://api.github.com/repos/{REPO}/releases/latest"))
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|e| format!("Could not reach GitHub: {e}"))?;
+    let current = env!("CARGO_PKG_VERSION");
+    if resp.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(serde_json::json!({"current": current, "latest": current, "newer": false, "url": format!("https://github.com/{REPO}/releases")}));
+    }
+    if !resp.status().is_success() {
+        return Err(format!("GitHub answered {}", resp.status()));
+    }
+    let v: serde_json::Value = resp.json().await.map_err(err)?;
+    let tag = v["tag_name"].as_str().unwrap_or("").trim_start_matches('v').to_string();
+    Ok(serde_json::json!({
+        "current": current,
+        "latest": tag,
+        "newer": newer_version(&tag, current),
+        "url": v["html_url"].as_str().unwrap_or(""),
+        "notes": v["body"].as_str().unwrap_or(""),
+    }))
+}
+
+/// Whether version `a` ("0.2.0") is newer than `b`.
+fn newer_version(a: &str, b: &str) -> bool {
+    let parts = |s: &str| s.split(['.', '-']).take(3).map(|p| p.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
+    parts(a) > parts(b)
+}
+
 #[tauri::command]
 fn load_board(state: tauri::State<AppState>, board: String) -> CmdResult<String> {
     let inner = state.inner.lock().unwrap();
@@ -496,10 +541,22 @@ fn quit_now(app: AppHandle) {
 
 // ----- sessions ------------------------------------------------------------------
 
-/// Starts a new topic in the project's conversation.
+/// Starts a new topic in a board's conversation.
 #[tauri::command]
-fn new_topic(state: tauri::State<AppState>) -> CmdResult<Session> {
-    state.inner.lock().unwrap().current()?.new_topic().map_err(err)
+fn new_topic(state: tauri::State<AppState>, board: String) -> CmdResult<Session> {
+    state.inner.lock().unwrap().current()?.new_topic(&board).map_err(err)
+}
+
+/// Deletes a source from a board's references (or brings it back): a deleted one is not used again there.
+#[tauri::command]
+fn set_ref_removed(state: tauri::State<AppState>, board: String, url: String, removed: bool) -> CmdResult<Session> {
+    state.inner.lock().unwrap().current()?.set_ref_removed(&format!("board-{board}"), &url, removed).map_err(err)
+}
+
+/// A board's conversation (each board has its own).
+#[tauri::command]
+fn board_conversation(state: tauri::State<AppState>, board: String) -> CmdResult<Session> {
+    state.inner.lock().unwrap().current()?.board_conversation(&board).map_err(err)
 }
 
 #[tauri::command]
@@ -782,6 +839,10 @@ pub fn run() {
             save_board,
             list_sessions,
             new_topic,
+            board_conversation,
+            app_version,
+            check_update,
+            set_ref_removed,
             quit_now,
             mcp_status,
             mcp_set,

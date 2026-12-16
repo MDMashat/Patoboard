@@ -833,7 +833,7 @@ input, textarea, [contenteditable="true"], [contenteditable=""],
    The panels are size containers, so their contents follow the panel's own width. */
 .chat { container: aipanel / inline-size; }
 .projects { container: sidepanel / inline-size; }
-.chat-head .ptabs { flex: 1 1 auto; min-width: 0; overflow: hidden; }
+.chat-head .ptabs { flex: 0 1 auto; min-width: 0; overflow: hidden; }
 .ptabs button { min-width: 0; flex: 0 1 auto; }
 .ptabs button span { overflow: hidden; text-overflow: ellipsis; }
 @container aipanel (max-width: 420px) {
@@ -870,3 +870,55 @@ input, textarea, [contenteditable="true"], [contenteditable=""],
 :root[data-platform="other"] .app[data-overlay="on"][data-projects="on"] .toprow { padding-inline-start: 0; }
 :root[data-platform="other"][dir="rtl"] .chat-head { padding-inline-end: 8px; }
 :root[data-platform="other"][dir="rtl"] .app[data-chat="off"] .toprow { padding-inline-end: 0; }
+
+/* Auto-compact divider: the AI sees a summary of the messages above it. */
+.compact-divider { margin: 6px 0; color: var(--muted); font-size: 11.5px; }
+.compact-divider summary { display: flex; align-items: center; gap: 10px; font-weight: 600; cursor: pointer; list-style: none; }
+.compact-divider summary::-webkit-details-marker { display: none; }
+.compact-divider summary::before, .compact-divider summary::after { content: ""; flex: 1; height: 1px; background: var(--glass-line); border-top: 1px dashed var(--glass-line); }
+.compact-text { margin-top: 6px; padding: 8px 10px; border-radius: 10px; background: var(--chip); color: var(--text-2); line-height: 1.5; white-space: pre-wrap; }
+
+/* Context meter: how full the model's memory is. */
+.ctx-meter { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 7px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font: 600 11px/1 inherit; cursor: pointer; --p: 0; --c: var(--muted); }
+.ctx-meter:hover { background: var(--chip); color: var(--text); }
+.ctx-meter.warn { --c: #C27C0E; }
+.ctx-meter.full { --c: #E5484D; color: #E5484D; }
+.ctx-ring { width: 14px; height: 14px; border-radius: 50%; background: conic-gradient(var(--c) calc(var(--p) * 1%), var(--glass-line) 0); -webkit-mask: radial-gradient(circle, transparent 4px, #000 4.5px); mask: radial-gradient(circle, transparent 4px, #000 4.5px); }
+.ctx-pop { position: fixed; z-index: 60; width: 300px; padding: 12px; border-radius: 14px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; }
+.ctx-pop-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.ctx-bar, .ctx-track { display: block; height: 6px; border-radius: 3px; background: var(--chip); overflow: hidden; }
+.ctx-bar span, .ctx-track span { display: block; height: 100%; border-radius: 3px; background: var(--accent, #1F8A70); }
+.ctx-parts { display: flex; flex-direction: column; gap: 5px; }
+.ctx-part { display: grid; grid-template-columns: 1fr 90px 44px; align-items: center; gap: 8px; }
+.ctx-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
+.ctx-n { text-align: end; font-variant-numeric: tabular-nums; color: var(--text-2); }
+.ctx-foot { line-height: 1.5; }
+.ref-n { font-weight: 700; color: var(--text-2); font-variant-numeric: tabular-nums; }
+
+/* Assets: references (IEEE style). */
+.ref-list { display: flex; flex-direction: column; gap: 6px; padding: 0 2px; }
+.ref-item { display: grid; grid-template-columns: 30px 1fr; gap: 4px; padding: 6px 8px; border-radius: 9px; border: 0; background: transparent; text-align: start; color: var(--text); font: inherit; font-size: 12px; line-height: 1.5; cursor: pointer; }
+.ref-item:hover { background: var(--chip); }
+.ref-item .ref-n { font-weight: 700; }
+.ref-item .ref-url { color: var(--muted); word-break: break-all; }
+
+/* Search in the projects panel; the floating one on the board only when the panel is hidden. */
+.side-search { display: flex; align-items: center; gap: 8px; height: 32px; margin: 0 4px 10px; padding: 0 8px 0 10px; border: 1px solid var(--glass-line); border-radius: 9px; background: var(--chip); color: var(--muted); font: inherit; font-size: 12.5px; cursor: pointer; text-align: start; flex-shrink: 0; }
+.side-search:hover { color: var(--text); }
+.side-search svg { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.side-search span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-search kbd { font: 600 11px/1 inherit; padding: 3px 6px; border-radius: 6px; background: var(--panel); color: var(--text-2); }
+[data-projects="on"] .toprow .kbar { display: none; }
+
+.ref-row { display: flex; align-items: flex-start; gap: 2px; }
+.ref-row .ref-item { flex: 1; min-width: 0; }
+.ref-row .ref-del { opacity: 0; margin-top: 4px; }
+.ref-row:hover .ref-del, .ref-row .ref-del:focus-visible { opacity: 1; }
+.ref-row.removed .ref-item { opacity: 0.5; text-decoration: line-through; }
+.ref-row .ghost-btn { margin-top: 4px; }
+.ref-toggle { margin: 6px 10px 2px; font-size: 11.5px; }
+.web-chip.removed { opacity: 0.5; text-decoration: line-through; }
+
+.about-head .gh-btn { display: inline-flex; align-items: center; gap: 6px; align-self: center; }
+.about-head .gh-btn svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.about .about-head + .set-row { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--glass-line); }

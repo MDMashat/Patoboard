@@ -9,11 +9,12 @@ A whiteboard for your ideas, with an AI that runs entirely on your computer.
 Open any folder as a project, think on an infinite board, and ask Pato, the AI, to draw
 flowcharts, mind maps and processes, explain what's on the board, or change it for you.
 Your boards and conversations stay on your computer: the AI model runs locally. (Only if you turn
-it on, the Wikipedia look-up sends search words; links you paste are fetched.)
+it on, looking facts up sends search words to Wikipedia, PubMed or OpenAlex; links you paste are
+fetched.)
 
 ![Patoboard: the AI drew a café ordering flow, then added a payment check when asked](docs/screenshot.jpg)
 
-**Status:** early (version 0.0.1). Used day to day on macOS. Linux and Windows support is in the
+**Status:** early (version 0.1.0). Used day to day on macOS. Linux and Windows support is in the
 code but not finished: their automatic builds are paused for now. Expect rough edges.
 
 ## What it does
@@ -24,10 +25,18 @@ code but not finished: their automatic builds are paused for now. Expect rough e
   the check", "turn this box into a database". It plans the diagram, picks shapes by meaning
   (decisions, databases, people…), and you watch its cursor draw. One click undoes its changes.
 - **An AI that reads.** It sees the board (shapes, their kinds, colours and connections), what
-  you selected, your project's files and, if you allow it, Wikipedia. It cites what it used.
+  you selected and your project's files.
+- **Trusted sources, cited.** If you allow it, the AI looks facts up on Wikipedia, and health or
+  research questions also in PubMed and peer-reviewed journals (OpenAlex). It cites them as [1],
+  [2], and each board's **References** (under Assets) lists them in IEEE style. Delete one and the
+  AI won't use it on that board again.
+- **A conversation per board**, so boards don't mix. A meter shows how much of the model's memory
+  the conversation uses and what for, and long conversations are **compacted** automatically so
+  they can go on (a switch in Settings).
 - **Arabic and English**, with a full right-to-left layout.
 - **Voice input** (Whisper, offline) and **pictures**: a vision model describes an image or
   a selection for the main model.
+- **Updates:** Settings → About checks GitHub for a newer release.
 - **History** of every board, **presentation mode**, **templates**, **export** (PNG, SVG, PDF,
   board files) and a **⌘K** menu for everything.
 - **Claude Code / MCP:** an optional local MCP server lets agents such as Claude Code read and
@@ -123,7 +132,7 @@ The result is unsigned, so macOS and Windows ask you to confirm before opening i
 
 ## Where things are stored
 
-- A project's boards, conversation and history live in a hidden `.pboard/` folder inside the
+- A project's boards, conversations (one per board) and history live in a hidden `.pboard/` folder inside the
   project's folder. Your own files are never changed unless you ask.
 - Models, settings and the list of projects: `~/Library/Application Support/Patoboard/` (macOS),
   `~/.local/share/Patoboard/` (Linux), `%APPDATA%\Patoboard\` (Windows).

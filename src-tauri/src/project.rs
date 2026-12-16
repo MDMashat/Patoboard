@@ -59,6 +59,92 @@ pub struct Message {
     /// Project files the AI used for this answer (mentioned, read or found).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<String>,
+    /// Tokens this answer used, and what for (see `Usage`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<Usage>,
+}
+
+/// A source the AI used on a board (a Wikipedia page, a journal article, a web page), with
+/// what an IEEE reference needs. Its number is its place in the board's list ([1] is first);
+/// a deleted one keeps its place, so the numbers in earlier answers stay right.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Ref {
+    pub url: String,
+    pub title: String,
+    /// "wikipedia", "article" or "web".
+    pub kind: String,
+    /// Authors as IEEE writes them: "N. Baranwal".
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub authors: Vec<String>,
+    /// The journal (articles) or site.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub venue: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub year: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub volume: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub issue: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub pages: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub doi: String,
+    /// When it was first used (the "accessed" date).
+    #[serde(default)]
+    pub at: u64,
+    /// Deleted by you: not shown in Assets, and the AI doesn't use it again on this board.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub removed: bool,
+}
+
+impl Ref {
+    /// A source known only by its address.
+    pub fn from_url(url: &str, at: u64) -> Ref {
+        let wiki = url.contains("wikipedia.org/wiki/");
+        let title = url.trim_end_matches('/').rsplit('/').next().unwrap_or(url);
+        let title = urlencoding_decode(title).replace('_', " ");
+        Ref { url: url.into(), title, kind: if wiki { "wikipedia" } else { "web" }.into(), at, ..Default::default() }
+    }
+}
+
+/// Decodes %XX in a URL path (enough for page titles).
+fn urlencoding_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// How much of the model's memory (its context window) an answer used, and what for.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Usage {
+    /// The context window, in tokens.
+    pub ctx: u64,
+    /// Tokens the model read for its last step (everything it had in mind).
+    pub prompt: u64,
+    /// Tokens it wrote, over all its steps (tool calls and the answer).
+    pub completion: u64,
+    /// Tokens processed over all steps (an answer that draws reads the prompt several times).
+    pub total: u64,
+    /// What the prompt was made of: ("Instructions", 812), ("Board", 340)…
+    pub parts: Vec<UsagePart>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct UsagePart {
+    pub name: String,
+    pub tokens: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -77,7 +163,20 @@ pub struct Session {
     /// How many messages the summary covers (a new one is written when there are more).
     #[serde(default)]
     pub summarized: usize,
+    /// Auto-compact: the messages before `compacted` are represented by `compact`, a summary
+    /// written when the conversation was about to fill the model's memory.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub compacted: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compact: Option<String>,
+    /// The board's references, in the order first used (see `Ref`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refs: Vec<Ref>,
     pub messages: Vec<Message>,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -122,7 +221,6 @@ impl Project {
         if project.boards()?.is_empty() {
             project.create_board_with_id("main", "Main")?;
         }
-        project.conversation()?;
         Ok(project)
     }
 
@@ -278,6 +376,9 @@ impl Project {
             pinned: false,
             summary: None,
             summarized: 0,
+            compacted: 0,
+            compact: None,
+            refs: Vec::new(),
             messages: Vec::new(),
         };
         for (_, s) in &old {
@@ -312,9 +413,121 @@ impl Project {
         Ok(conv)
     }
 
-    /// Starts a new topic: the AI no longer sees the messages before it.
-    pub fn new_topic(&self) -> io::Result<Session> {
-        let mut s = self.conversation()?;
+    /// The conversation of one board. The project's single conversation of earlier versions
+    /// goes to the board it was last about (or to the board asked for), once; its file is
+    /// kept in `sessions/merged/`.
+    pub fn board_conversation(&self, board: &str) -> io::Result<Session> {
+        let id = format!("board-{board}");
+        if !util::is_safe_name(board) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "bad board id"));
+        }
+        // Very old projects had several sessions: they become the one conversation first.
+        if self.load_session(CONVERSATION).is_err() && self.has_old_sessions() {
+            self.conversation()?;
+        }
+        if let Ok(old) = self.load_session(CONVERSATION) {
+            let boards: Vec<String> = self.boards()?.into_iter().map(|b| b.id).collect();
+            let to = old.board.clone().filter(|b| boards.contains(b)).unwrap_or_else(|| board.to_string());
+            let target = format!("board-{to}");
+            if self.load_session(&target).is_err() {
+                let mut moved = old.clone();
+                moved.id = target;
+                moved.board = Some(to);
+                self.save_session(&moved)?;
+            }
+            let merged = self.dot().join("sessions").join("merged");
+            std::fs::create_dir_all(&merged)?;
+            // Never over an earlier copy.
+            let mut keep = merged.join(format!("{CONVERSATION}.json"));
+            if keep.exists() {
+                keep = merged.join(format!("{CONVERSATION}-{}.json", util::short_id()));
+            }
+            std::fs::rename(self.session_file(CONVERSATION)?, keep)?;
+        }
+        if let Ok(mut s) = self.load_session(&id) {
+            // Conversations from before references were kept: their sources become the list.
+            if s.refs.is_empty() {
+                for m in &s.messages {
+                    for src in &m.sources {
+                        if (src.starts_with("http://") || src.starts_with("https://")) && !s.refs.iter().any(|r| &r.url == src) {
+                            s.refs.push(Ref::from_url(src, m.at));
+                        }
+                    }
+                }
+                if !s.refs.is_empty() {
+                    self.save_session(&s)?;
+                }
+            }
+            return Ok(s);
+        }
+        let now = util::now_ms();
+        let s = Session {
+            id,
+            title: "Conversation".into(),
+            created: now,
+            updated: now,
+            board: Some(board.to_string()),
+            pinned: false,
+            summary: None,
+            summarized: 0,
+            compacted: 0,
+            compact: None,
+            refs: Vec::new(),
+            messages: Vec::new(),
+        };
+        self.save_session(&s)?;
+        Ok(s)
+    }
+
+    /// Session files from before conversations (not a board's, not the project's one).
+    fn has_old_sessions(&self) -> bool {
+        let Ok(entries) = std::fs::read_dir(self.dot().join("sessions")) else { return false };
+        entries.flatten().any(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            name.ends_with(".json") && !name.starts_with("board-") && name != format!("{CONVERSATION}.json")
+        })
+    }
+
+    /// Adds sources to a board's references (new ones last; known ones get any details they lacked).
+    pub fn add_refs(&self, id: &str, refs: &[Ref]) -> io::Result<Session> {
+        let mut s = self.load_session(id)?;
+        for r in refs {
+            match s.refs.iter_mut().find(|x| x.url == r.url) {
+                Some(x) => {
+                    if x.authors.is_empty() && !r.authors.is_empty() {
+                        let (at, removed) = (x.at, x.removed);
+                        *x = Ref { at, removed, ..r.clone() };
+                    }
+                }
+                None => s.refs.push(r.clone()),
+            }
+        }
+        self.save_session(&s)?;
+        Ok(s)
+    }
+
+    /// Deletes a reference from a board (or brings it back).
+    pub fn set_ref_removed(&self, id: &str, url: &str, removed: bool) -> io::Result<Session> {
+        let mut s = self.load_session(id)?;
+        if let Some(r) = s.refs.iter_mut().find(|r| r.url == url) {
+            r.removed = removed;
+        }
+        self.save_session(&s)?;
+        Ok(s)
+    }
+
+    /// Auto-compact: the first `upto` messages are now represented by `text`.
+    pub fn set_compact(&self, id: &str, upto: usize, text: &str) -> io::Result<Session> {
+        let mut s = self.load_session(id)?;
+        s.compacted = upto.min(s.messages.len());
+        s.compact = Some(text.trim().to_string());
+        self.save_session(&s)?;
+        Ok(s)
+    }
+
+    /// Starts a new topic in a board's conversation: the AI no longer sees the messages before it.
+    pub fn new_topic(&self, board: &str) -> io::Result<Session> {
+        let mut s = self.board_conversation(board)?;
         if s.messages.last().is_none_or(|m| m.role == "topic") {
             return Ok(s);
         }
@@ -322,6 +535,8 @@ impl Project {
         s.messages.push(Message::topic("", now));
         s.summary = None;
         s.summarized = s.messages.len();
+        s.compacted = 0;
+        s.compact = None;
         s.updated = now;
         self.save_session(&s)?;
         Ok(s)
@@ -384,6 +599,9 @@ impl Project {
             pinned: false,
             summary: None,
             summarized: 0,
+            compacted: 0,
+            compact: None,
+            refs: Vec::new(),
             messages: Vec::new(),
         };
         self.save_session(&session)?;
@@ -408,7 +626,7 @@ impl Project {
     }
 
     /// Adds the AI's answer to a session.
-    pub fn add_answer(&self, id: &str, text: &str, model: &str, stopped: bool, edits: &[String], sources: &[String]) -> io::Result<Session> {
+    pub fn add_answer(&self, id: &str, text: &str, model: &str, stopped: bool, edits: &[String], sources: &[String], usage: Option<Usage>) -> io::Result<Session> {
         let mut s = self.load_session(id)?;
         let now = util::now_ms();
         s.messages.push(Message {
@@ -419,6 +637,7 @@ impl Project {
             stopped,
             edits: edits.to_vec(),
             sources: sources.to_vec(),
+            usage,
         });
         s.updated = now;
         self.save_session(&s)?;
@@ -429,6 +648,11 @@ impl Project {
     pub fn truncate_session(&self, id: &str, keep: usize) -> io::Result<Session> {
         let mut s = self.load_session(id)?;
         s.messages.truncate(keep);
+        // A compact summary of messages that are gone no longer applies.
+        if s.compacted > s.messages.len() {
+            s.compacted = 0;
+            s.compact = None;
+        }
         s.updated = util::now_ms();
         self.save_session(&s)?;
         Ok(s)
@@ -509,8 +733,17 @@ impl Project {
             }
         }
         kinds.sort_by(|a, b| b.files.cmp(&a.files));
-        let conv = self.conversation()?;
-        last_change = last_change.max(conv.updated);
+        // Every board's conversation counts.
+        let (mut messages, mut topics) = (0, 0);
+        for b in self.boards()? {
+            if let Ok(conv) = self.load_session(&format!("board-{}", b.id)) {
+                last_change = last_change.max(conv.updated);
+                messages += conv.messages.iter().filter(|m| m.role != "topic").count();
+                if !conv.messages.is_empty() {
+                    topics += 1 + conv.messages.iter().filter(|m| m.role == "topic").count();
+                }
+            }
+        }
         Ok(Details {
             path: self.root.display().to_string(),
             created,
@@ -521,8 +754,8 @@ impl Project {
             history_bytes,
             boards,
             kinds,
-            messages: conv.messages.iter().filter(|m| m.role != "topic").count(),
-            topics: 1 + conv.messages.iter().filter(|m| m.role == "topic").count(),
+            messages,
+            topics,
             memory: self.memory().len(),
             has_instructions: !self.instructions().unwrap_or_default().trim().is_empty(),
         })
@@ -583,7 +816,7 @@ impl Project {
         if s.messages.is_empty() && role == "user" && (s.title.is_empty() || s.title == "New session") {
             s.title = title_from(text);
         }
-        s.messages.push(Message { role: role.into(), text: text.into(), at: now, model: None, stopped: false, edits: Vec::new(), sources: Vec::new() });
+        s.messages.push(Message { role: role.into(), text: text.into(), at: now, model: None, stopped: false, edits: Vec::new(), sources: Vec::new(), usage: None });
         if let Some(b) = board {
             s.board = Some(b.into());
         }
@@ -673,7 +906,7 @@ pub const CONVERSATION: &str = "conversation";
 impl Message {
     /// A "new topic" divider: what comes after it starts fresh for the AI.
     pub fn topic(title: &str, at: u64) -> Self {
-        Message { role: "topic".into(), text: title.into(), at, model: None, stopped: false, edits: Vec::new(), sources: Vec::new() }
+        Message { role: "topic".into(), text: title.into(), at, model: None, stopped: false, edits: Vec::new(), sources: Vec::new(), usage: None }
     }
 }
 
@@ -730,7 +963,7 @@ mod tests {
         assert_eq!(boards.len(), 1);
         assert_eq!(boards[0].id, "main");
         assert!(std::fs::read_to_string(p.board_file("main").unwrap()).unwrap().contains("Sign up"));
-        assert_eq!(p.sessions().unwrap().len(), 1);
+        assert_eq!(p.board_conversation("main").unwrap().id, "board-main");
         // The user's own files are untouched.
         assert_eq!(std::fs::read(root.join("spec.pdf")).unwrap(), b"%PDF");
 
@@ -798,7 +1031,7 @@ mod tests {
         let p = Project::open(&temp_folder("p")).unwrap();
         let s = p.create_session("New session").unwrap();
         p.add_message(&s.id, "user", "Hi", None).unwrap();
-        let after = p.add_answer(&s.id, "Hello", "Qwen3 8B", true, &["Add “x”".to_string()], &[]).unwrap();
+        let after = p.add_answer(&s.id, "Hello", "Qwen3 8B", true, &["Add “x”".to_string()], &[], None).unwrap();
         assert_eq!(after.messages[1].model.as_deref(), Some("Qwen3 8B"));
         assert!(after.messages[1].stopped);
         assert_eq!(p.truncate_session(&s.id, 1).unwrap().messages.len(), 1);
@@ -831,37 +1064,51 @@ mod tests {
     }
 
     #[test]
-    fn one_conversation_made_from_older_sessions() {
+    fn each_board_has_its_own_conversation_made_from_older_ones() {
         let dir = temp_folder("conversation");
         let p = Project::open(&dir).unwrap();
-        // A new project has its conversation and nothing else.
-        assert_eq!(p.sessions().unwrap().len(), 1);
-        assert_eq!(p.conversation().unwrap().id, CONVERSATION);
+        // A new project: no conversation file until a board's is asked for.
+        assert_eq!(p.sessions().unwrap().len(), 0);
+        let main = p.board_conversation("main").unwrap();
+        assert_eq!((main.id.as_str(), main.board.as_deref()), ("board-main", Some("main")));
+        let other = p.create_board("Second").unwrap();
+        assert!(p.board_conversation(&other.id).unwrap().messages.is_empty());
 
-        // An older project: two sessions, no conversation yet.
-        std::fs::remove_file(p.session_file(CONVERSATION).unwrap()).unwrap();
+        // An older project: two sessions, no conversation yet. They are merged, and the
+        // result goes to the board they were about.
+        for f in std::fs::read_dir(p.dot().join("sessions")).unwrap().flatten() {
+            if f.path().is_file() { std::fs::remove_file(f.path()).unwrap(); }
+        }
         let a = p.create_session("New session").unwrap();
         p.add_message(&a.id, "user", "First question", None).unwrap();
-        p.add_answer(&a.id, "First answer", "m", false, &[], &[]).unwrap();
+        p.add_answer(&a.id, "First answer", "m", false, &[], &[], None).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(5));
         let b = p.create_session("New session").unwrap();
         p.add_message(&b.id, "user", "Second question", Some("main")).unwrap();
         p.create_session("New session").unwrap(); // empty: dropped
 
-        let c = Project::open(&dir).unwrap().conversation().unwrap();
+        // Asked for from the second board: it still lands on "main", where it was.
+        let p = Project::open(&dir).unwrap();
+        assert!(p.board_conversation(&other.id).unwrap().messages.is_empty());
+        let c = p.board_conversation("main").unwrap();
         let roles: Vec<_> = c.messages.iter().map(|m| m.role.as_str()).collect();
         assert_eq!(roles, ["user", "assistant", "topic", "user"]);
         assert_eq!(c.messages[2].text, "Second question");
-        assert_eq!(c.board.as_deref(), Some("main"));
-        assert_eq!(p.sessions().unwrap().len(), 1);
-        assert_eq!(std::fs::read_dir(p.dot().join("sessions/merged")).unwrap().count(), 3);
+        assert!(p.load_session(CONVERSATION).is_err(), "the old file is moved away");
+        assert!(p.dot().join("sessions/merged/conversation.json").exists());
 
-        // New topic: once, and the AI only sees what follows it.
-        let c = p.new_topic().unwrap();
-        assert_eq!(p.new_topic().unwrap().messages.len(), c.messages.len());
+        // New topic: once, per board, and the AI only sees what follows it.
+        let c = p.new_topic("main").unwrap();
+        assert_eq!(p.new_topic("main").unwrap().messages.len(), c.messages.len());
         assert!(current_topic(&c.messages).is_empty());
-        let c = p.add_message(CONVERSATION, "user", "Fresh", None).unwrap();
+        let c = p.add_message("board-main", "user", "Fresh", None).unwrap();
         assert_eq!(current_topic(&c.messages).len(), 1);
+
+        // Compacting, and a truncation that removes compacted messages undoes it.
+        let c = p.set_compact("board-main", 3, "They asked two questions.").unwrap();
+        assert_eq!((c.compacted, c.compact.as_deref()), (3, Some("They asked two questions.")));
+        let c = p.truncate_session("board-main", 2).unwrap();
+        assert_eq!((c.compacted, c.compact), (0, None));
     }
 
     #[test]
@@ -869,7 +1116,8 @@ mod tests {
         let dir = temp_folder("details");
         std::fs::write(dir.join("spec.md"), "# Spec").unwrap();
         let p = Project::open(&dir).unwrap();
-        p.add_message(CONVERSATION, "user", "Hello", None).unwrap();
+        p.board_conversation("main").unwrap();
+        p.add_message("board-main", "user", "Hello", None).unwrap();
         p.remember("Launch is in March").unwrap();
         let d = p.details().unwrap();
         assert_eq!(d.boards.len(), 1);
@@ -884,7 +1132,8 @@ mod tests {
     fn older_board_folders_become_pboard() {
         let dir = temp_folder("migrate");
         let p = Project::open(&dir).unwrap();
-        p.add_message(CONVERSATION, "user", "Kept", None).unwrap();
+        p.board_conversation("main").unwrap();
+        p.add_message("board-main", "user", "Kept", None).unwrap();
         std::fs::rename(dir.join(DOT), dir.join(".board")).unwrap();
         // Someone else's .board folder is left alone.
         let other = temp_folder("other");
@@ -894,6 +1143,6 @@ mod tests {
         assert!(other.join(".board").is_dir());
         let again = Project::open(&dir).unwrap();
         assert!(!dir.join(".board").exists() && dir.join(DOT).is_dir());
-        assert_eq!(again.conversation().unwrap().messages[0].text, "Kept");
+        assert_eq!(again.board_conversation("main").unwrap().messages[0].text, "Kept");
     }
 }

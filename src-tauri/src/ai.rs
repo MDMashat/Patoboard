@@ -12,7 +12,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::engine::{self, Engine, EngineInfo};
 use crate::models::{self, CatalogModel, Found, Model, Models};
-use crate::project::{Project, Session};
+use crate::project::{Message, Project, Ref, Session, Usage, UsagePart};
 use crate::{agent, chat, download, index, summary, tools, util, AppState, CmdResult};
 
 pub struct Ai {
@@ -309,6 +309,7 @@ struct Ask {
     ctx: u32,
     search: bool,
     web: bool,
+    autocompact: bool,
     language: String,
 }
 
@@ -338,6 +339,7 @@ fn gather(state: &AppState, project: &str, session: &str, board: &str) -> CmdRes
         thinking: inner.store.settings.ai_thinking,
         search: inner.store.settings.ai_search,
         web: inner.store.settings.ai_web,
+        autocompact: inner.store.settings.ai_autocompact,
         language: inner.store.settings.language.clone(),
         ctx: inner.store.settings.ai_context.clamp(2048, 131072),
     })
@@ -369,17 +371,37 @@ pub async fn ai_reply(
 
     let cancel = Arc::new(AtomicBool::new(false));
     ai.runs.lock().unwrap().insert(request.clone(), cancel.clone());
+    // Auto-compact: a conversation about to fill the model's memory has its older part
+    // summarised, so the same conversation can go on.
+    let mut ask = ask;
+    if ask.autocompact {
+        match compact_if_full(&app, &ai, &ask, &model, &server.path, &request, &cancel).await {
+            Ok(Some(s)) => ask.session = s,
+            Ok(None) => {}
+            Err(e) => eprintln!("compacting failed: {e}"),
+        }
+    }
     let result = answer(&app, &ai, &ask, &model, &server.path, &selected, &request, &images, &cancel).await;
     ai.runs.lock().unwrap().remove(&request);
     let out = result?;
-    let (text, stopped, edits, sources) = (out.text, out.stopped, out.edits, out.sources);
+    let (text, stopped, edits, sources, usage) = (out.text, out.stopped, out.edits, out.sources, out.usage);
+    // The board's references: every page or article this answer used, with what is known of it.
+    let now = util::now_ms();
+    let new_refs: Vec<Ref> = sources
+        .iter()
+        .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+        .map(|s| out.refs.iter().find(|r| &r.url == s).cloned().unwrap_or_else(|| Ref::from_url(s, now)))
+        .collect();
+    if !new_refs.is_empty() && !(text.is_empty() && edits.is_empty()) {
+        let _ = Project::open(&ask.root).and_then(|p| p.add_refs(&session, &new_refs));
+    }
 
     if text.is_empty() && edits.is_empty() {
         // Stopped before a word was written: nothing to keep.
         return Project::open(&ask.root).and_then(|p| p.load_session(&session)).map_err(|e| e.to_string());
     }
     Project::open(&ask.root)
-        .and_then(|p| p.add_answer(&session, &text, &model.name, stopped, &edits, &sources))
+        .and_then(|p| p.add_answer(&session, &text, &model.name, stopped, &edits, &sources, usage))
         .map_err(|e| e.to_string())
 }
 
@@ -437,7 +459,7 @@ async fn answer(
     let status = |s: &str| {
         let _ = app.emit("ai-status", json!({"request": request, "state": s, "model": model.name}));
     };
-    let stopped = || agent::Outcome { text: String::new(), stopped: true, edits: Vec::new(), sources: Vec::new(), labels: Vec::new() };
+    let stopped = || agent::Outcome { text: String::new(), stopped: true, edits: Vec::new(), sources: Vec::new(), labels: Vec::new(), ..Default::default() };
 
     let board_summary = summary::summarize(&ask.board_xml, selected);
     let root = ask.root.clone();
@@ -506,6 +528,8 @@ async fn answer(
     // Looking facts up on Wikipedia (only when turned on in Settings): when the request asks
     // for it, or needs real-world facts the model would otherwise guess.
     let mut web: Vec<(String, String, String)> = Vec::new();
+    // What each source's reference says (for the board's list in Assets).
+    let mut cites: Vec<Ref> = Vec::new();
     if ask.web && remembered.is_none() && !question_text.trim().is_empty() && links_in(&question_text).is_empty() {
         let port = {
             let mut engine = ai.engine.lock().await;
@@ -522,12 +546,14 @@ async fn answer(
         let wanted = crate::websearch::asks_to_search(&question_text)
             || !edits_board && agent::needs_real_facts(port, &one, cancel).await;
         if wanted && !cancel.load(Ordering::Relaxed) {
-            let shown = |q: &str| {
-                let _ = app.emit("ai-status", json!({"request": request, "state": "web", "detail": q, "model": model.name}));
+            let shown = |site: &str, q: &str| {
+                let _ = app.emit("ai-status", json!({"request": request, "state": "web", "detail": q, "site": site, "model": model.name}));
             };
-            for h in agent::web_look_up(port, &question_text, cancel, shown).await {
+            let removed: Vec<String> = ask.session.refs.iter().filter(|r| r.removed).map(|r| r.url.clone()).collect();
+            for h in agent::web_look_up(port, &question_text, &removed, cancel, shown).await {
                 let _ = app.emit("ai-source", json!({"request": request, "rel": h.url}));
                 sources.push(h.url.clone());
+                cites.push(h.cite.clone());
                 web.push((h.title, h.url, h.text));
             }
         }
@@ -535,6 +561,10 @@ async fn answer(
             return Ok(stopped());
         }
     }
+    // Web pages are numbered across the whole conversation (as the Assets tab lists them),
+    // so [2] means the same page in every answer.
+    let refs = references(&ask.session, &sources);
+    let web_numbers: Vec<usize> = web.iter().map(|(_, url, _)| refs.iter().position(|r| r == url).map_or(0, |i| i + 1)).collect();
     let mut system = chat::system_prompt(&chat::Context {
         project: &ask.project_name,
         board_title: &ask.board_title,
@@ -546,6 +576,7 @@ async fn answer(
         file_list: &file_list,
         passages: &passages,
         web: &web,
+        web_numbers: &web_numbers,
         memory: &memory,
     });
     if let Some(fact) = &remembered {
@@ -588,7 +619,16 @@ async fn answer(
              Use it like the picture itself, and say so if it doesn't show what you need."
         ));
     }
-    let mut messages = chat::build(&system, &ask.session.messages, ask.ctx as usize, ask.session.summary.as_deref());
+    // After auto-compact the model sees the summary in place of the older messages.
+    let compacted = ask.session.compacted.min(ask.session.messages.len());
+    let compact_note = ask.session.compact.as_deref().filter(|_| compacted > 0).map(|c| {
+        format!("\n\nEarlier in this conversation (summarised to save memory): {c}")
+    });
+    if let Some(note) = &compact_note {
+        system.push_str(note);
+    }
+    let history = &ask.session.messages[compacted..];
+    let mut messages = chat::build(&system, history, ask.ctx as usize, ask.session.summary.as_deref().filter(|_| compacted == 0));
     if let Some((who, text)) = &described {
         if let Some(last) = messages.iter_mut().rev().find(|m| m["role"] == "user") {
             let q = last["content"].as_str().unwrap_or("").to_string();
@@ -648,6 +688,17 @@ async fn answer(
     .await?;
     // Shape ids are internal: small models still write "Ship (s6)". Take them out.
     out.text = without_ids(&out.text, &shape_ids);
+    let parts = UsageParts {
+        board: board_summary.clone(),
+        files: mentioned.iter().map(|(r, t)| format!("{r}\n{t}")).chain(passages.iter().map(|(r, t)| format!("{r}\n{t}"))).chain(file_list.iter().cloned()).collect::<Vec<_>>().join("\n"),
+        web: web.iter().map(|(t, u, x)| format!("{t} {u}\n{x}")).collect::<Vec<_>>().join("\n"),
+        memory: memory.join("\n"),
+        compact: compact_note.clone().unwrap_or_default(),
+        history: history_text(history),
+        question: question_text.clone(),
+    };
+    out.usage = Some(usage_of(port, &out, &parts, ask.ctx).await);
+    out.refs = cites;
     // Fact check: what the AI wrote on the board that the pages it used don't contain.
     if !web.is_empty() {
         let unsupported = not_in_sources(&out.labels, &web);
@@ -749,16 +800,16 @@ async fn wikidata_tree(
             let who = t.people.first().map(|p| p.name.clone()).unwrap_or(name);
             let text = if arabic { format!("لا تسجّل ويكي بيانات أبناءً لـ «{who}»، فلم أرسم شجرة حتى لا أخترع أسماء.") }
                 else { format!("Wikidata records no children for “{who}”, so I didn't draw a tree rather than invent names.") };
-            return Some(agent::Outcome { text, stopped: false, edits: Vec::new(), sources, labels: Vec::new() });
+            return Some(agent::Outcome { text, stopped: false, edits: Vec::new(), sources, labels: Vec::new(), ..Default::default() });
         }
         Err(e) => {
             let text = if arabic { format!("لم أتمكن من جلب شجرة العائلة من ويكي بيانات: {e} لم أرسم شيئًا حتى لا أخترع أسماء.") }
                 else { format!("I couldn't get the family tree from Wikidata: {e} I didn't draw anything rather than guess names.") };
-            return Some(agent::Outcome { text, stopped: false, edits: Vec::new(), sources, labels: Vec::new() });
+            return Some(agent::Outcome { text, stopped: false, edits: Vec::new(), sources, labels: Vec::new(), ..Default::default() });
         }
     };
     if cancel.load(Ordering::Relaxed) {
-        return Some(agent::Outcome { text: String::new(), stopped: true, edits: Vec::new(), sources, labels: Vec::new() });
+        return Some(agent::Outcome { text: String::new(), stopped: true, edits: Vec::new(), sources, labels: Vec::new(), ..Default::default() });
     }
     let root = tree.people[0].name.clone();
     let args = json!({
@@ -769,7 +820,7 @@ async fn wikidata_tree(
     let board = tools::Board::from_xml(board_xml);
     let mut call = match tools::check("add_diagram", &args.to_string(), &board, listed) {
         Ok(c) => c,
-        Err(e) => return Some(agent::Outcome { text: format!("The family tree could not be drawn: {e}"), stopped: false, edits: Vec::new(), sources, labels: Vec::new() }),
+        Err(e) => return Some(agent::Outcome { text: format!("The family tree could not be drawn: {e}"), stopped: false, edits: Vec::new(), sources, labels: Vec::new(), ..Default::default() }),
     };
     let step = format!("Draw the family tree of “{root}” from Wikidata ({} people)", tree.people.len());
     call["call"] = json!("wikidata");
@@ -797,7 +848,7 @@ async fn wikidata_tree(
         if tree.left_out > 0 { t.push_str(" To see the next generation, ask for the family tree of one of the people shown."); }
         t
     };
-    Some(agent::Outcome { text, stopped: false, edits: if ok { vec![step] } else { Vec::new() }, sources, labels: Vec::new() })
+    Some(agent::Outcome { text, stopped: false, edits: if ok { vec![step] } else { Vec::new() }, sources, labels: Vec::new(), ..Default::default() })
 }
 
 /// The fact in "Remember that …" / "تذكر أن …" / "From now on, …", if the message asks that.
@@ -962,6 +1013,144 @@ pub async fn summarize_session(
         .and_then(|p| p.set_summary(&session, summary, v["title"].as_str()))
         .map(Some)
         .map_err(|e| e.to_string())
+}
+
+/// The texts that made up a prompt, to tell what its tokens were spent on.
+struct UsageParts {
+    board: String,
+    files: String,
+    web: String,
+    memory: String,
+    compact: String,
+    history: String,
+    question: String,
+}
+
+/// The conversation the model saw before the question (the current topic, without the question).
+fn history_text(history: &[Message]) -> String {
+    let topic = crate::project::current_topic(history);
+    let n = topic.len().saturating_sub(1);
+    topic[..n].iter().map(|m| m.text.as_str()).collect::<Vec<_>>().join("\n")
+}
+
+/// What an answer's tokens went to. The engine gives the totals; each part is counted with
+/// the model's own tokenizer, and the instructions are what is left of the first prompt.
+async fn usage_of(port: u16, out: &agent::Outcome, p: &UsageParts, ctx: u32) -> Usage {
+    let mut parts = Vec::new();
+    let mut counted = 0u64;
+    for (name, text) in [
+        ("Board", &p.board),
+        ("Files", &p.files),
+        ("Wikipedia", &p.web),
+        ("Memory", &p.memory),
+        ("Summary of earlier messages", &p.compact),
+        ("Conversation", &p.history),
+        ("Question", &p.question),
+    ] {
+        if text.trim().is_empty() {
+            continue;
+        }
+        let n = chat::count_tokens(port, text).await.unwrap_or_else(|| chat::estimate_tokens(text) as u64);
+        counted += n;
+        parts.push(UsagePart { name: name.into(), tokens: n });
+    }
+    let first = if out.first_prompt_tokens > 0 { out.first_prompt_tokens } else { counted };
+    parts.insert(0, UsagePart { name: "Instructions".into(), tokens: first.saturating_sub(counted) });
+    // Later steps re-read the prompt plus the AI's own tool calls and what they returned.
+    let work = out.prompt_tokens.saturating_sub(first);
+    if work > 0 {
+        parts.push(UsagePart { name: "Board edits and tool results".into(), tokens: work });
+    }
+    Usage {
+        ctx: ctx as u64,
+        prompt: out.prompt_tokens.max(first),
+        completion: out.completion_tokens,
+        total: out.total_tokens,
+        parts,
+    }
+}
+
+/// The web pages and links used in a conversation, in the order first used: their numbers are
+/// the references' numbers ([1] is the first). `new` are this answer's sources, added last.
+pub fn references(session: &Session, new: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = session.refs.iter().map(|r| r.url.clone()).collect();
+    for src in session.messages.iter().flat_map(|m| m.sources.iter()).chain(new.iter()) {
+        if (src.starts_with("http://") || src.starts_with("https://")) && !out.contains(src) {
+            out.push(src.clone());
+        }
+    }
+    out
+}
+
+/// Auto-compact. When the next answer would leave too little of the model's memory (judged by
+/// the last answer's prompt, or estimated), the older messages of the topic are summarised and
+/// the model sees the summary instead. The last exchange stays as it is. None: nothing to do.
+#[allow(clippy::too_many_arguments)]
+async fn compact_if_full(
+    app: &AppHandle,
+    ai: &Ai,
+    ask: &Ask,
+    model: &crate::models::Model,
+    server: &Path,
+    request: &str,
+    cancel: &AtomicBool,
+) -> Result<Option<Session>, String> {
+    let s = &ask.session;
+    let start = s.compacted.min(s.messages.len());
+    let topic_start = s.messages.iter().rposition(|m| m.role == "topic").map_or(0, |i| i + 1).max(start);
+    let live = &s.messages[topic_start..];
+    // Keep the question and the exchange before it.
+    let keep = 3;
+    if live.len() < keep + 2 {
+        return Ok(None);
+    }
+    let last_prompt = s.messages.iter().rev().find_map(|m| m.usage.as_ref()).map(|u| u.prompt).unwrap_or(0);
+    let est: u64 = live.iter().map(|m| chat::estimate_tokens(&m.text) as u64).sum::<u64>() + 1500;
+    let question = live.last().map(|m| chat::estimate_tokens(&m.text) as u64).unwrap_or(0);
+    let used = last_prompt.max(est) + question;
+    let ctx = ask.ctx as u64;
+    let room = (ctx / 4).clamp(512, 4096);
+    if used + room < ctx * 3 / 4 {
+        return Ok(None);
+    }
+    let _ = app.emit("ai-status", json!({"request": request, "state": "compacting", "model": model.name}));
+    let port = {
+        let mut engine = ai.engine.lock().await;
+        let log = ai.app_dir.join("logs/engine.log");
+        engine.ensure_with(server, &model.path, model.mmproj.as_deref().filter(|p| p.is_file()), ask.ctx, &log).await?
+    };
+    let upto = s.messages.len() - keep;
+    let older = &s.messages[topic_start..upto];
+    let mut transcript = String::new();
+    if let Some(prev) = s.compact.as_deref().filter(|_| s.compacted > 0) {
+        transcript.push_str(&format!("(Summary of what came before: {prev})\n"));
+    }
+    // The text to summarise must itself fit: the latest part of it, about half the memory.
+    let mut lines = Vec::new();
+    let mut chars = 0;
+    for m in older.iter().rev() {
+        let line = format!("{}: {}\n", if m.role == "user" { "User" } else { "AI" }, index::cut(&m.text, 4000));
+        chars += line.chars().count();
+        if chars > ask.ctx as usize * 3 / 2 && !lines.is_empty() {
+            break;
+        }
+        lines.push(line);
+    }
+    lines.reverse();
+    transcript.push_str(&lines.concat());
+    let messages = vec![
+        json!({"role": "system", "content": "You condense conversations so they can continue. Write plain text only."}),
+        json!({"role": "user", "content": format!(
+            "Conversation so far:\n{transcript}\n\nSummarise it in at most 150 words, in the conversation's language: what the \
+             user wants, what was decided or drawn on the board, facts and numbers that were given, and anything still open. \
+             Keep reference numbers like [2] next to the facts they support.")}),
+    ];
+    let a = chat::stream(port, &messages, None, false, cancel, |_, _| {}).await?;
+    let text = a.text.trim();
+    if text.is_empty() || a.stopped {
+        return Ok(None);
+    }
+    Project::open(&ask.root).and_then(|p| p.set_compact(&s.id, upto, text)).map(Some).map_err(|e| e.to_string())
 }
 
 /// The first JSON object in a model's reply (models like to wrap it in ```json fences).

@@ -214,7 +214,7 @@ mod tests {
         let p = Project::open(&root).unwrap();
         let s = p.create_session("New session").unwrap();
         p.add_message(&s.id, "user", "Add a resend step", None).unwrap();
-        let mut s = p.add_answer(&s.id, "Done.", "Qwen3 8B", false, &["Add “Resend link”".into()], &["spec.pdf".into()]).unwrap();
+        let mut s = p.add_answer(&s.id, "Done.", "Qwen3 8B", false, &["Add “Resend link”".into()], &["spec.pdf".into()], None).unwrap();
         s.summary = Some("Added a resend step.".into());
         let md = session_markdown(&s, "projectA");
         assert!(md.starts_with("# Add a resend step\n"), "{md}");

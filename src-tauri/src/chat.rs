@@ -24,12 +24,14 @@ pub struct Context<'a> {
     pub passages: &'a [(String, String)],
     /// Pages looked up on the web for the question: (title, url, text).
     pub web: &'a [(String, String, String)],
+    /// Each page's reference number in this conversation (as listed in Assets); empty: 1, 2, 3…
+    pub web_numbers: &'a [usize],
     /// What the AI remembers about the project (from earlier conversations).
     pub memory: &'a [String],
 }
 
 /// Marks the web results in the prompt (the agent checks for it).
-pub const WEB_MARK: &str = "Web results (Wikipedia) for this question";
+pub const WEB_MARK: &str = "Sources looked up for this question (Wikipedia and journal articles)";
 
 pub fn system_prompt(c: &Context) -> String {
     let mut s = format!(
@@ -108,9 +110,11 @@ pub fn system_prompt(c: &Context) -> String {
         }
     }
     if !c.web.is_empty() {
-        s.push_str(&format!("\n{WEB_MARK}. Use them for facts and cite them as [1], [2]; if they don't cover something, say so instead of guessing:\n"));
+        s.push_str(&format!("\n{WEB_MARK}. Use them for facts and cite each by its own number in brackets, as given here \
+            (for example [3]); if they don't cover something, say so instead of guessing:\n"));
         for (i, (title, url, text)) in c.web.iter().enumerate() {
-            s.push_str(&format!("[{}] {title} — {url}\n{}\n", i + 1, text.trim()));
+            let n = c.web_numbers.get(i).copied().unwrap_or(i + 1);
+            s.push_str(&format!("[{n}] {title} — {url}\n{}\n", text.trim()));
         }
     }
     for (rel, text) in c.mentioned {
@@ -118,6 +122,26 @@ pub fn system_prompt(c: &Context) -> String {
     }
     s.push_str(&format!("\nThe board \"{}\" right now:\n{}", c.board_title, c.board_summary.trim_end()));
     s
+}
+
+/// The exact number of tokens `text` takes for the running model (the engine's own count).
+pub async fn count_tokens(port: u16, text: &str) -> Option<u64> {
+    if text.is_empty() {
+        return Some(0);
+    }
+    let resp = reqwest::Client::new()
+        .post(format!("http://127.0.0.1:{port}/tokenize"))
+        .json(&json!({"content": text}))
+        .send()
+        .await
+        .ok()?;
+    let v: Value = resp.json().await.ok()?;
+    v["tokens"].as_array().map(|t| t.len() as u64)
+}
+
+/// Rough size in tokens, without the engine.
+pub fn estimate_tokens(text: &str) -> usize {
+    tokens(text)
 }
 
 /// Rough size in tokens: about 3 characters per token for English, fewer for Arabic.
@@ -184,6 +208,9 @@ pub struct Answer {
     pub reasoning: String,
     pub text: String,
     pub stopped: bool,
+    /// Tokens the engine read for this request, and wrote (0 when it didn't say).
+    pub prompt_tokens: u64,
+    pub completion_tokens: u64,
     /// Tools the model wants to call before it answers.
     pub tool_calls: Vec<ToolCall>,
 }
@@ -220,6 +247,8 @@ pub async fn stream_with(
         "max_tokens": if thinking { 4096 } else if tools.is_some() { 3072 } else { 1536 },
         // Qwen3 thinks before answering unless told not to; other models ignore this.
         "chat_template_kwargs": {"enable_thinking": thinking},
+        // The token counts come in the last chunk.
+        "stream_options": {"include_usage": true},
     });
     if let Some(t) = tools {
         body["tools"] = t.clone();
@@ -249,6 +278,7 @@ pub async fn stream_with(
     let mut content = String::new();
     let mut stopped = false;
     let mut calls: Vec<ToolCall> = Vec::new();
+    let (mut prompt_tokens, mut completion_tokens) = (0u64, 0u64);
     'read: loop {
         if cancel.load(Ordering::Relaxed) {
             stopped = true;
@@ -273,6 +303,10 @@ pub async fn stream_with(
             let Ok(v) = serde_json::from_str::<Value>(data) else { continue };
             if let Some(e) = v["error"]["message"].as_str() {
                 return Err(e.to_string());
+            }
+            if let Some(p) = v["usage"]["prompt_tokens"].as_u64() {
+                prompt_tokens = p;
+                completion_tokens = v["usage"]["completion_tokens"].as_u64().unwrap_or(completion_tokens);
             }
             let delta = &v["choices"][0]["delta"];
             if let Some(r) = delta["reasoning_content"].as_str() {
@@ -312,6 +346,8 @@ pub async fn stream_with(
         reasoning: if think.is_empty() { reasoning } else { format!("{reasoning}{think}") },
         text: text.trim().to_string(),
         stopped,
+        prompt_tokens,
+        completion_tokens,
         tool_calls: calls.into_iter().filter(|c| !c.name.is_empty()).collect(),
     })
 }
@@ -321,7 +357,7 @@ mod tests {
     use super::*;
 
     fn msg(role: &str, text: &str) -> Message {
-        Message { role: role.into(), text: text.into(), at: 0, model: None, stopped: false, edits: Vec::new(), sources: Vec::new() }
+        Message { role: role.into(), text: text.into(), at: 0, model: None, stopped: false, edits: Vec::new(), sources: Vec::new(), usage: None }
     }
 
     #[test]
@@ -335,7 +371,7 @@ mod tests {
             language: "en",
             mentioned: &[],
             file_list: &[],
-            passages: &[], web: &[], memory: &[],
+            passages: &[], web: &[], web_numbers: &[], memory: &[],
         });
         assert!(p.contains("\"projectA\""));
         assert!(p.contains("Answer in Arabic."));
@@ -394,7 +430,7 @@ mod tests {
             eprintln!("loaded in {:?}", t.elapsed());
             let summary = crate::summary::summarize(crate::board::STARTER_BOARD, &[]);
             let system = system_prompt(&Context {
-                project: "projectA", board_title: "Main", board_summary: &summary, instructions: "", today: "2026-12-15", language: "en", mentioned: &[], file_list: &[], passages: &[], web: &[], memory: &[],
+                project: "projectA", board_title: "Main", board_summary: &summary, instructions: "", today: "2026-12-15", language: "en", mentioned: &[], file_list: &[], passages: &[], web: &[], web_numbers: &[], memory: &[],
             });
             let history = vec![msg("user", "List the steps on this board in order, one line each.")];
             let cancel = AtomicBool::new(false);

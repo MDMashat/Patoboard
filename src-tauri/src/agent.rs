@@ -33,21 +33,66 @@ pub fn board_tools_for(messages: &[Value]) -> (bool, bool) {
 /// Looks the question up on Wikipedia: English (the richest) and, for an Arabic question,
 /// Arabic too. The model writes the queries and picks the pages that fit from the top titles
 /// (Wikipedia's own ranking is rough). `shown(query)` reports what is being searched.
-pub async fn web_look_up(port: u16, question: &str, cancel: &AtomicBool, mut shown: impl FnMut(&str)) -> Vec<crate::websearch::Hit> {
+///
+/// Health and research questions are also looked up in PubMed and OpenAlex (journal articles,
+/// see `scholar`). `removed` are sources you deleted from the board: never used again there.
+/// `shown(site, query)` reports what is being searched.
+pub async fn web_look_up(
+    port: u16,
+    question: &str,
+    removed: &[String],
+    cancel: &AtomicBool,
+    mut shown: impl FnMut(&str, &str),
+) -> Vec<crate::websearch::Hit> {
     let arabic = question.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c));
-    let mut hits = Vec::new();
-    for (lang, n) in [("en", 2), ("ar", 1)] {
+    let fit = crate::scholar::fits(question);
+    let mut hits: Vec<crate::websearch::Hit> = Vec::new();
+    let mut english = None;
+    // With journal articles coming, Wikipedia gives the background in one page.
+    let wiki_n = if fit.research { 1 } else { 2 };
+    for (lang, n) in [("en", wiki_n), ("ar", 1)] {
         if lang == "ar" && !arabic || cancel.load(Ordering::Relaxed) {
             continue;
         }
         let Some(q) = search_query(port, question, lang == "ar", cancel).await else { continue };
-        shown(&q);
-        let titles = crate::websearch::titles(&q, lang).await;
+        if lang == "en" {
+            english = Some(q.clone());
+        }
+        shown("Wikipedia", &q);
+        let titles: Vec<String> = crate::websearch::titles(&q, lang)
+            .await
+            .into_iter()
+            .filter(|t| !removed.iter().any(|r| r.ends_with(&format!("/{}", t.replace(' ', "_")))))
+            .collect();
         if titles.is_empty() {
             continue;
         }
         let chosen = choose_titles(port, question, &titles, n, cancel).await;
         hits.extend(crate::websearch::pages(&chosen, lang).await);
+    }
+    // Journal articles: searched in English (the language of nearly all of them).
+    if fit.research && !cancel.load(Ordering::Relaxed) {
+        if let Some(q) = english {
+            let mut found = Vec::new();
+            if fit.medical {
+                shown("PubMed", &q);
+                found.extend(crate::scholar::pubmed(&q, 6).await);
+            }
+            if !cancel.load(Ordering::Relaxed) {
+                shown("OpenAlex", &q);
+                found.extend(crate::scholar::openalex(&q, 6).await);
+            }
+            found.retain(|h| !removed.contains(&h.url) && !hits.iter().any(|x| x.url == h.url));
+            if !found.is_empty() {
+                let titles: Vec<String> = found.iter().map(|h| format!("{} ({})", h.title, h.cite.year)).collect();
+                let chosen = choose_titles(port, question, &titles, 2, cancel).await;
+                for c in chosen {
+                    if let Some(i) = titles.iter().position(|t| *t == c) {
+                        hits.push(found[i].clone());
+                    }
+                }
+            }
+        }
     }
     hits
 }
@@ -56,9 +101,9 @@ pub async fn web_look_up(port: u16, question: &str, cancel: &AtomicBool, mut sho
 async fn choose_titles(port: u16, question: &str, titles: &[String], n: usize, cancel: &AtomicBool) -> Vec<String> {
     let list: String = titles.iter().enumerate().map(|(i, t)| format!("{}. {t}\n", i + 1)).collect();
     let ask = vec![
-        json!({"role": "system", "content": "You pick Wikipedia pages. Reply with page numbers only."}),
+        json!({"role": "system", "content": "You pick sources. Reply with their numbers only."}),
         json!({"role": "user", "content": format!(
-            "Question: \"{}\"\n\nWikipedia pages:\n{list}\nWhich {n} of these pages most likely contain the answer? Reply with their numbers only, best first, like: 3, 5",
+            "Question: \"{}\"\n\nSources:\n{list}\nWhich {n} of these most likely contain the answer? Reply with their numbers only, best first, like: 3, 5",
             crate::index::cut(question, 400))}),
     ];
     let mut out: Vec<String> = Vec::new();
@@ -334,7 +379,20 @@ fn claims_edits(text: &str) -> bool {
 }
 
 /// How an answer ended.
+#[derive(Default)]
 pub struct Outcome {
+    /// Tokens: the last step's prompt (what the model last had in mind), everything it wrote,
+    /// and everything processed over all steps.
+    pub prompt_tokens: u64,
+    pub completion_tokens: u64,
+    pub total_tokens: u64,
+    /// The first step's prompt: the growth to `prompt_tokens` is the AI's own work (tool calls
+    /// and their results).
+    pub first_prompt_tokens: u64,
+    /// What the answer's tokens were spent on (filled in by the caller).
+    pub usage: Option<crate::project::Usage>,
+    /// What the sources it looked up say about themselves (for their references).
+    pub refs: Vec<crate::project::Ref>,
     pub text: String,
     pub stopped: bool,
     /// Board edits made, in order.
@@ -430,6 +488,7 @@ pub async fn run<F: std::future::Future<Output = Value>>(
     let mut idx: Option<index::Index> = None;
     let mut texts: Vec<String> = Vec::new();
     let mut narration = String::new();
+    let (mut first_prompt, mut last_prompt, mut completion, mut total) = (0u64, 0u64, 0u64, 0u64);
     let mut echoed = false;
 
     let mut reasoning = String::new();
@@ -470,6 +529,14 @@ pub async fn run<F: std::future::Future<Output = Value>>(
             Err(e) => return Err(e),
         };
         reasoning.push_str(&a.reasoning);
+        if a.prompt_tokens > 0 {
+            if first_prompt == 0 {
+                first_prompt = a.prompt_tokens;
+            }
+            last_prompt = a.prompt_tokens;
+        }
+        completion += a.completion_tokens;
+        total += a.prompt_tokens + a.completion_tokens;
         // Words that come with tool calls are the model talking to itself ("Let me try again
         // with…"): shown while it works, but the answer is what it says once it is done.
         if !a.text.is_empty() {
@@ -632,7 +699,19 @@ pub async fn run<F: std::future::Future<Output = Value>>(
     if text.is_empty() && !edits.is_empty() && !stopped {
         text = "Done: the changes are on the board.".into();
     }
-    Ok(Outcome { text, stopped, edits, sources, labels })
+    Ok(Outcome {
+        prompt_tokens: last_prompt,
+        completion_tokens: completion,
+        total_tokens: total,
+        first_prompt_tokens: first_prompt,
+        usage: None,
+        refs: Vec::new(),
+        text,
+        stopped,
+        edits,
+        sources,
+        labels,
+    })
 }
 
 /// Searches the project's files for a question before the model answers (small models
@@ -931,12 +1010,12 @@ mod tests {
             let port = engine.ensure(&server.path, &model.path, 8192, &tmp.join("engine.log")).await.unwrap();
             let summary = crate::summary::summarize(crate::board::STARTER_BOARD, &[]);
             let system = chat::system_prompt(&chat::Context {
-                project: "projectA", board_title: "Main", board_summary: &summary, instructions: "", today: "2026-12-15", language: "en", mentioned: &[], file_list: &[], passages: &[], web: &[], memory: &[],
+                project: "projectA", board_title: "Main", board_summary: &summary, instructions: "", today: "2026-12-15", language: "en", mentioned: &[], file_list: &[], passages: &[], web: &[], web_numbers: &[], memory: &[],
             });
             let history = vec![crate::project::Message {
                 role: "user".into(),
                 text: "Add a step \"Resend link\" below \"Verify email\" and connect Verify email to it.".into(),
-                at: 0, model: None, stopped: false, edits: vec![], sources: vec![],
+                at: 0, model: None, stopped: false, edits: vec![], sources: vec![], usage: None,
             }];
             let cancel = AtomicBool::new(false);
             let mut n = 0;
@@ -999,11 +1078,11 @@ mod tests {
             let mut engine = crate::engine::Engine::default();
             let port = engine.ensure(&server.path, &model.path, 8192, &root.join("engine.log")).await.unwrap();
             let listed = index::list(&root);
-            let msg = |t: &str| crate::project::Message { role: "user".into(), text: t.into(), at: 0, model: None, stopped: false, edits: vec![], sources: vec![] };
+            let msg = |t: &str| crate::project::Message { role: "user".into(), text: t.into(), at: 0, model: None, stopped: false, edits: vec![], sources: vec![], usage: None };
             let prompt = |mentioned: &[(String, String)], list: &[String]| {
                 chat::system_prompt(&chat::Context {
                     project: "projectA", board_title: "Main", board_summary: "The board is empty.", instructions: "", today: "2026-12-15", language: "en",
-                    mentioned, file_list: list, passages: &[], web: &[], memory: &[],
+                    mentioned, file_list: list, passages: &[], web: &[], web_numbers: &[], memory: &[],
                 })
             };
 
@@ -1036,7 +1115,7 @@ mod tests {
             eprintln!("retrieved: {:?}", passages.iter().map(|p| &p.0).collect::<Vec<_>>());
             let system = chat::system_prompt(&chat::Context {
                 project: "projectA", board_title: "Main", board_summary: "The board is empty.", instructions: "", today: "2026-12-15", language: "en",
-                mentioned: &[], file_list: &list, passages: &passages, web: &[], memory: &[],
+                mentioned: &[], file_list: &list, passages: &passages, web: &[], web_numbers: &[], memory: &[],
             });
             let found: Vec<String> = passages.iter().map(|p| p.0.clone()).collect();
             let t = Instant::now();
@@ -1071,11 +1150,11 @@ mod tests {
             let summary = crate::summary::summarize(crate::board::STARTER_BOARD, &[]);
             let system = chat::system_prompt(&chat::Context {
                 project: "projectA", board_title: "Main", board_summary: &summary, instructions: "", today: "2026-12-15", language: "en",
-                mentioned: &[], file_list: &[], passages: &[], web: &[], memory: &[],
+                mentioned: &[], file_list: &[], passages: &[], web: &[], web_numbers: &[], memory: &[],
             });
             let q = "Add three steps after \"Create first project\": \"Invite team\", \"Pick a template\" and \"Share board\", \
                      each connected to the one before. Then colour \"Share board\" green.";
-            let history = vec![crate::project::Message { role: "user".into(), text: q.into(), at: 0, model: None, stopped: false, edits: vec![], sources: vec![] }];
+            let history = vec![crate::project::Message { role: "user".into(), text: q.into(), at: 0, model: None, stopped: false, edits: vec![], sources: vec![], usage: None }];
             let cancel = AtomicBool::new(false);
             let mut n = 0;
             let mut seen: Vec<Value> = Vec::new();
@@ -1129,7 +1208,7 @@ mod tests {
                 let wanted = crate::websearch::asks_to_search(&q) || needs_real_facts(port, &one, &c).await;
                 eprintln!("  needs facts: {wanted}");
                 if wanted {
-                    for h in web_look_up(port, &q, &c, |q| eprintln!("  query: {q}")).await {
+                    for h in web_look_up(port, &q, &[], &c, |site, q| eprintln!("  {site}: {q}")).await {
                         eprintln!("  page: {} {}", h.title, h.url);
                         web.push((h.title, h.url, h.text));
                     }
@@ -1141,9 +1220,9 @@ mod tests {
             if !xml.is_empty() { eprintln!("  board:\n{summary}"); }
             let system = chat::system_prompt(&chat::Context {
                 project: "demo-project", board_title: "Main", board_summary: &summary, instructions: "", today: "2026-12-15", language: "en",
-                mentioned: &[], file_list: &[], passages: &[], web: &web, memory: &[],
+                mentioned: &[], file_list: &[], passages: &[], web: &web, web_numbers: &[], memory: &[],
             });
-            let history = vec![crate::project::Message { role: "user".into(), text: q.clone(), at: 0, model: None, stopped: false, edits: vec![], sources: vec![] }];
+            let history = vec![crate::project::Message { role: "user".into(), text: q.clone(), at: 0, model: None, stopped: false, edits: vec![], sources: vec![], usage: None }];
             let cancel = AtomicBool::new(false);
             let mut n = 0;
             let t = Instant::now();
@@ -1399,9 +1478,9 @@ mod scenarios {
                 let arabic = case.ask.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c));
                 let system = chat::system_prompt(&chat::Context {
                     project: "demo-project", board_title: "Main", board_summary: &summary, instructions: "", today: "2026-12-16",
-                    language: if arabic { "ar" } else { "en" }, mentioned: &[], file_list: &[], passages: &[], web: &[], memory: &[],
+                    language: if arabic { "ar" } else { "en" }, mentioned: &[], file_list: &[], passages: &[], web: &[], web_numbers: &[], memory: &[],
                 });
-                let history = vec![crate::project::Message { role: "user".into(), text: case.ask.into(), at: 0, model: None, stopped: false, edits: vec![], sources: vec![] }];
+                let history = vec![crate::project::Message { role: "user".into(), text: case.ask.into(), at: 0, model: None, stopped: false, edits: vec![], sources: vec![], usage: None }];
                 let cancel = AtomicBool::new(false);
                 let mut seen: Vec<Value> = Vec::new();
                 let mut k = 0;

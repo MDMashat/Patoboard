@@ -162,6 +162,9 @@ function aiTab() {
   const web = el('input', { type: 'checkbox', id: 'set-web' });
   web.checked = !!s.ai_web;
   web.addEventListener('change', () => { s.ai_web = web.checked; hooks.saveSettings(); });
+  const compact = el('input', { type: 'checkbox', id: 'set-compact' });
+  compact.checked = s.ai_autocompact !== false;
+  compact.addEventListener('change', () => { s.ai_autocompact = compact.checked; hooks.saveSettings(); });
   const ctx = el('select', { id: 'set-ctx' }, ...[4096, 8192, 16384, 32768].map((n) =>
     el('option', { value: String(n) }, `${n / 1024}K tokens${n === 8192 ? ' (default)' : ''}`)));
   ctx.value = String(s.ai_context || 8192);
@@ -177,15 +180,18 @@ function aiTab() {
         el('div', { class: 'muted small' }, t('How the AI’s changes appear: its cursor moving and typing, faster, or all at once.'))),
       speed),
     el('label', { class: 'set-row check' }, web,
-      el('div', { class: 'grow' }, el('strong', {}, t('Look facts up on Wikipedia')),
-        el('div', { class: 'muted small' }, t('When a question needs real-world facts (people, places, history, dates), the AI searches Wikipedia in Arabic or English and cites the pages. Only the search words leave your computer. Links you paste in the chat are always read.')))),
+      el('div', { class: 'grow' }, el('strong', {}, t('Look facts up in trusted sources')),
+        el('div', { class: 'muted small' }, t('When a question needs real-world facts, the AI searches Wikipedia (Arabic or English). Health questions also search PubMed, and research questions peer-reviewed journals (OpenAlex). It cites them as [1], [2], listed under Assets → References. Only the search words leave your computer. Links you paste in the chat are always read.')))),
     el('label', { class: 'set-row check' }, think,
       el('div', { class: 'grow' }, el('strong', {}, t('Think before answering')),
         el('div', { class: 'muted small' }, t('Qwen3 models can reason first. Slower, sometimes better for hard questions.')))),
     el('label', { class: 'set-row' },
       el('div', { class: 'grow' }, el('strong', {}, t('Memory')),
         el('div', { class: 'muted small' }, t('How much of the board and the conversation the model keeps in mind. More uses more of the computer’s memory.'))),
-      ctx)));
+      ctx),
+    el('label', { class: 'set-row check' }, compact,
+      el('div', { class: 'grow' }, el('strong', {}, t('Compact long conversations')),
+        el('div', { class: 'muted small' }, t('When a conversation is about to fill the model’s memory, its older part is summarised so the same conversation can go on.'))))));
   out.push(voiceSection());
   out.push(mcpSection());
   return out;
@@ -399,13 +405,42 @@ function lookTab() {
 
 // ----- About -----------------------------------------------------------------
 
+const REPO_URL = 'https://github.com/MDMashat/Patoboard';
+const GITHUB = '<path d="M9 19c-4 1.3-4-2-6-2.5M15 21v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 00-1.3-3.2 4.2 4.2 0 00-.1-3.2s-1-.3-3.4 1.3a11.6 11.6 0 00-6.2 0C6.6 2.8 5.6 3.1 5.6 3.1a4.2 4.2 0 00-.1 3.2A4.6 4.6 0 004.2 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"></path>';
+let appVersion = '';
+let update = null; // { state: 'checking' | 'done' | 'error', info, error }
+
+async function checkUpdate() {
+  update = { state: 'checking' };
+  render();
+  try { update = { state: 'done', info: await invoke('check_update') }; }
+  catch (e) { update = { state: 'error', error: String(e) }; }
+  render();
+}
+
+function updateRow() {
+  let text = t('Check whether a newer version is on GitHub.'), action = el('button', { class: 'ghost-btn small', onclick: checkUpdate }, t('Check for updates'));
+  if (update?.state === 'checking') { text = t('Checking…'); action = null; }
+  else if (update?.state === 'error') text = update.error;
+  else if (update?.state === 'done' && update.info.newer) {
+    text = t('Version {v} is available. Download it, quit Patoboard and replace the app; your projects stay as they are.', { v: update.info.latest });
+    action = el('button', { class: 'primary small', onclick: () => invoke('open_url', { url: update.info.url }).catch(() => {}) }, t('Download {v}', { v: update.info.latest }));
+  } else if (update?.state === 'done') text = t('Patoboard is up to date.');
+  return el('div', { class: 'set-row' },
+    el('div', { class: 'grow' }, el('strong', {}, t('Updates')), el('div', { class: 'muted small' }, text)), action);
+}
+
 function aboutTab() {
+  if (!appVersion) invoke('app_version').then((v) => { appVersion = v; render(); }).catch(() => {});
   const credit = (name, what, license) => el('div', { class: 'set-row' },
     el('div', { class: 'grow' }, el('strong', {}, name), el('div', { class: 'muted small' }, t(what))), el('span', { class: 'pill' }, license));
   return [
     el('section', { class: 'set-section about' },
       el('div', { class: 'about-head' }, el('span', { class: 'duck big-duck', 'aria-hidden': 'true' }),
-        el('div', {}, el('h2', {}, t('Patoboard')), el('div', { class: 'muted small' }, t('Version {v} · Your ideas, a whiteboard and an AI, all on your computer.', { v: '0.0.1' })))),
+        el('div', { class: 'grow' }, el('h2', {}, t('Patoboard')), el('div', { class: 'muted small' }, t('Version {v} · Your ideas, a whiteboard and an AI, all on your computer.', { v: appVersion || '…' }))),
+        el('button', { class: 'ghost-btn small gh-btn', title: REPO_URL, onclick: () => invoke('open_url', { url: REPO_URL }).catch(() => {}) },
+          icon(GITHUB), t('GitHub'))),
+      updateRow(),
     ),
     el('section', { class: 'set-section' },
       el('h3', {}, t('Built with open-source software')),
@@ -417,6 +452,13 @@ function aboutTab() {
         credit('Qwen', 'The default AI models', 'Apache-2.0'),
         credit('Tauri', 'The app framework', 'MIT / Apache-2.0'),
         credit('Material Design Icons', 'The Patoboard duck (by Pictogrammers)', 'Apache-2.0'))),
+    el('section', { class: 'set-section' },
+      el('h3', {}, t('Sources the AI can look facts up in')),
+      el('div', { class: 'set-list' },
+        credit('Wikipedia', 'Encyclopedia articles, Arabic and English', 'CC BY-SA'),
+        credit('PubMed', 'Medical journal articles (US National Library of Medicine)', 'NCBI'),
+        credit('OpenAlex', 'Peer-reviewed journal articles', 'CC0'),
+        credit('Wikidata', 'Family trees', 'CC0'))),
   ];
 }
 

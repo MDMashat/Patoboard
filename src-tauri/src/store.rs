@@ -40,6 +40,8 @@ pub struct Settings {
     pub ai_search: bool,
     /// Let the AI look facts up on Wikipedia (off unless turned on).
     pub ai_web: bool,
+    /// Summarise the older part of a long conversation before it fills the model's memory.
+    pub ai_autocompact: bool,
     /// The app's language: "en" or "ar" (Arabic, right to left).
     pub language: String,
 }
@@ -58,6 +60,7 @@ impl Default for Settings {
             setup_done: false,
             ai_speed: "normal".into(),
             ai_search: false,
+            ai_autocompact: true,
             ai_web: false,
             language: "en".into(),
         }

@@ -14,6 +14,8 @@ pub struct Hit {
     pub title: String,
     pub url: String,
     pub text: String,
+    /// What its reference says (authors, journal…).
+    pub cite: crate::project::Ref,
 }
 
 /// How much of each page the AI gets.
@@ -60,7 +62,15 @@ pub async fn pages(titles: &[String], lang: &str) -> Vec<Hit> {
         let url = reqwest::Url::parse(&format!("https://{lang}.wikipedia.org/wiki/{}", title.replace(' ', "_")))
             .map(|u| u.to_string())
             .unwrap_or_default();
-        hits.push(Hit { title: title.clone(), url, text: crate::index::cut(&clean(&text), PAGE_CHARS) });
+        let cite = crate::project::Ref {
+            url: url.clone(),
+            title: title.clone(),
+            kind: "wikipedia".into(),
+            venue: if lang == "ar" { "ويكيبيديا، الموسوعة الحرة" } else { "Wikipedia, The Free Encyclopedia" }.into(),
+            at: crate::util::now_ms(),
+            ..Default::default()
+        };
+        hits.push(Hit { title: title.clone(), url, text: crate::index::cut(&clean(&text), PAGE_CHARS), cite });
     }
     hits
 }

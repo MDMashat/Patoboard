@@ -132,6 +132,7 @@ listen('ai-status', (p) => {
   live.phase = p.state;
   live.model = p.model;
   live.detail = p.detail ?? null;
+  live.site = p.site ?? null;
   updateLive();
 });
 listen('ai-source', (p) => {
@@ -160,6 +161,7 @@ export function render() {
   const input = $('chat-input');
   const last = s?.messages.at(-1);
   $('new-topic').disabled = !last || last.role === 'topic' || !!live;
+  renderMeter();
   input.disabled = !s;
   renderComposer();
 
@@ -168,6 +170,13 @@ export function render() {
     return;
   }
   const out = s.messages.map((m, i) => turn(m, i, s.messages));
+  // Auto-compact: the AI sees a summary of the messages above this line.
+  if (s.compacted > 0 && s.compact && s.compacted <= s.messages.length) {
+    out.splice(s.compacted, 0, el('details', { class: 'compact-divider' },
+      el('summary', { title: t('The AI sees a summary of the messages above, to save memory') },
+        el('span', {}, t('Earlier messages summarised'))),
+      el('div', { class: 'compact-text', dir: 'auto' }, s.compact)));
+  }
   const mine = (x) => x && x.session === s.id;
   if (mine(live)) out.push(liveTurn());
   else if (mine(failure)) out.push(failureCard());
@@ -348,7 +357,7 @@ function sourcesRow(rels) {
   if (!rels?.length) return null;
   return el('div', { class: 'sources' }, el('span', { class: 'muted small' }, t('Used')),
     ...rels.map((rel) => {
-      if (/^https?:\/\//.test(rel)) return webChip(rel);
+      if (/^https?:\/\//.test(rel)) return webChip(rel, refNumber(rel), references(S().session).find((r) => r.url === rel));
       if (rel.startsWith('memory:')) {
         return el('button', { type: 'button', class: 'file-chip memory-chip', title: t('Saved in the project’s memory (Settings → Project)'),
           onclick: () => hooks.openSettings('project') },
@@ -360,7 +369,7 @@ function sourcesRow(rels) {
 }
 
 /** A web page the answer used: its site and title; a click opens it in the browser. */
-function webChip(url) {
+function webChip(url, n, ref) {
   let host = url, title = '';
   try {
     const u = new URL(url);
@@ -368,10 +377,113 @@ function webChip(url) {
     title = decodeURIComponent(u.pathname.split('/').pop() || '').replace(/_/g, ' ');
   } catch { /* shown as it is */ }
   const wiki = /wikipedia\.org$/.test(host);
-  return el('button', { type: 'button', class: 'file-chip web-chip', title: url, onclick: () => invoke('open_url', { url }).catch(() => {}) },
-    el('span', { class: 'kind k-web' }, wiki ? 'W' : '↗'),
-    el('bdi', {}, title && wiki ? title : host));
+  const article = ref?.kind === 'article';
+  if (article) title = ref.title;
+  return el('button', { type: 'button', class: 'file-chip web-chip' + (ref?.removed ? ' removed' : ''), title: ref?.removed ? t('Deleted from this board’s references') : url,
+    onclick: () => invoke('open_url', { url }).catch(() => {}) },
+    el('span', { class: 'kind k-web' }, wiki ? 'W' : article ? '§' : '↗'),
+    n ? el('span', { class: 'ref-n' }, `[${n}]`) : null,
+    el('bdi', {}, title && (wiki || article) ? title : host));
 }
+
+/** The web pages and links a conversation used, in the order first used: [1] is the first.
+ *  The AI numbers its citations the same way (ai.rs `references`). */
+export function references(session) {
+  const out = (session?.refs ?? []).map((r) => ({ ...r }));
+  for (const m of session?.messages ?? []) {
+    for (const src of m.sources ?? []) {
+      if (/^https?:\/\//.test(src) && !out.some((r) => r.url === src)) out.push({ url: src, at: m.at, kind: 'web' });
+    }
+  }
+  return out;
+}
+function refNumber(url) {
+  const i = references(S().session).findIndex((r) => r.url === url);
+  return i < 0 ? 0 : i + 1;
+}
+
+// ---------------------------------------------------------------------------
+// How much of the model's memory the conversation uses
+// ---------------------------------------------------------------------------
+
+const PART_NAMES = () => ({
+  Instructions: t('Instructions'), Board: t('Board'), Files: t('Files'), Wikipedia: t('Sources looked up'), Memory: t('Memory'),
+  'Summary of earlier messages': t('Summary of earlier messages'), Conversation: t('Conversation'), Question: t('Question'),
+  'Board edits and tool results': t('Board edits and tool results'),
+});
+const fmt = (n) => n >= 10000 ? `${(n / 1000).toFixed(n >= 100000 ? 0 : 1)}K` : n.toLocaleString();
+
+/** The last answer that says what it used, in what the AI sees now (after the last topic). */
+function lastUsage(s) {
+  if (!s) return null;
+  for (let i = s.messages.length - 1; i >= 0; i--) {
+    const m = s.messages[i];
+    if (m.role === 'topic') return null;
+    if (m.usage) return m.usage;
+  }
+  return null;
+}
+
+function renderMeter() {
+  const btn = $('ctx-meter');
+  if (!btn) return;
+  const s = S().session;
+  const u = lastUsage(s);
+  btn.hidden = !u;
+  if (!u) return;
+  const used = u.prompt + u.completion;
+  const pct = Math.min(100, Math.round((used / u.ctx) * 100));
+  btn.style.setProperty('--p', pct);
+  btn.classList.toggle('warn', pct >= 70);
+  btn.classList.toggle('full', pct >= 90);
+  const label = t('{pct}% of the model’s memory used ({used} of {ctx} tokens)', { pct, used: fmt(used), ctx: fmt(u.ctx) });
+  btn.title = label;
+  btn.setAttribute('aria-label', label);
+  btn.querySelector('.ctx-pct').textContent = `${pct}%`;
+}
+
+function meterPopover() {
+  const old = document.getElementById('ctx-pop');
+  if (old) { old.remove(); return; }
+  const s = S().session;
+  const u = lastUsage(s);
+  if (!u) return;
+  const used = u.prompt + u.completion;
+  const names = PART_NAMES();
+  const parts = [...u.parts.filter((p) => p.tokens > 0), { name: 'Answer', tokens: u.completion }];
+  names.Answer = t('The answer');
+  const max = Math.max(...parts.map((p) => p.tokens), 1);
+  const all = (s?.messages ?? []).reduce((sum, m) => sum + (m.usage?.total ?? 0), 0);
+  const answers = (s?.messages ?? []).filter((m) => m.usage).length;
+  const pop = el('div', { class: 'ctx-pop glass', id: 'ctx-pop', role: 'dialog', 'aria-label': t('Tokens') },
+    el('div', { class: 'ctx-pop-head' },
+      el('strong', {}, t('Model memory')),
+      el('span', { class: 'muted small' }, t('{used} of {ctx} tokens', { used: fmt(used), ctx: fmt(u.ctx) }))),
+    el('div', { class: 'ctx-bar' }, el('span', { style: `width:${Math.min(100, (used / u.ctx) * 100)}%` })),
+    el('div', { class: 'muted small' }, t('What the last answer used:')),
+    el('div', { class: 'ctx-parts' }, ...parts.map((p) => el('div', { class: 'ctx-part' },
+      el('span', { class: 'ctx-name' }, names[p.name] ?? p.name),
+      el('span', { class: 'ctx-track' }, el('span', { style: `width:${(p.tokens / max) * 100}%` })),
+      el('span', { class: 'ctx-n' }, fmt(p.tokens))))),
+    el('div', { class: 'muted small ctx-foot' },
+      t('This answer processed {n} tokens in all (each step re-reads the prompt).', { n: fmt(u.total || used) }), el('br'),
+      t('This board’s conversation: {n} tokens over {a} answers.', { n: fmt(all), a: answers })));
+  document.body.append(pop);
+  const r = $('ctx-meter').getBoundingClientRect();
+  const w = pop.offsetWidth;
+  pop.style.left = `${Math.max(8, Math.min(window.innerWidth - w - 8, r.right - w))}px`;
+  pop.style.top = `${Math.max(8, r.top - pop.offsetHeight - 8)}px`;
+  const close = (e) => {
+    if (e.type === 'keydown' && e.key !== 'Escape') return;
+    if (e.type === 'pointerdown' && (pop.contains(e.target) || $('ctx-meter').contains(e.target))) return;
+    pop.remove();
+    document.removeEventListener('pointerdown', close, true);
+    document.removeEventListener('keydown', close, true);
+  };
+  document.addEventListener('pointerdown', close, true);
+  document.addEventListener('keydown', close, true);
+}
+$('ctx-meter')?.addEventListener('click', meterPopover);
 
 function liveTurn() {
   const node = el('div', { class: 'turn assistant live', id: 'live-turn' });
@@ -382,15 +494,18 @@ function liveTurn() {
 function fillLive(node) {
   const parts = [aiName(live.model)];
   if (live.steps.length) parts.push(editsCard(live.steps, { liveCard: true }));
-  const doing = { reading: 'Reading', searching: 'Searching the project’s files', web: 'Searching Wikipedia' }[live.phase];
+  const doing = { reading: 'Reading', searching: 'Searching the project’s files', web: 'Searching sources' }[live.phase];
   if (doing && !live.text) {
     parts.push(el('div', { class: 'thinking' }, el('span', { class: 'duck bob' }),
-      live.phase === 'web' ? t('Searching Wikipedia for “{q}”…', { q: live.detail ?? '' })
+      live.phase === 'web' ? t('Searching {site} for “{q}”…', { site: live.site ?? 'Wikipedia', q: live.detail ?? '' })
         : live.phase === 'reading' ? t('Reading {name}…', { name: live.detail ?? t('a file') }) : live.detail ? t('Searching the project’s files for “{q}”…', { q: live.detail }) : t('Searching the project’s files…')));
   }
   if (live.phase === 'looking') {
     parts.push(el('div', { class: 'thinking' }, el('span', { class: 'duck bob' }),
       t('{model} is looking at the picture…', { model: live.model ? prettyModel(live.model) : t('The image model') })));
+  } else if (live.phase === 'compacting') {
+    parts.push(el('div', { class: 'thinking' }, el('span', { class: 'duck bob' }),
+      t('This conversation is long: summarising its older part so it can go on…')));
   } else if (live.phase === 'planning' && !live.text) {
     parts.push(el('div', { class: 'thinking' }, el('span', { class: 'duck bob' }), t('Planning the diagram…')));
   } else if (live.phase === 'loading') {

@@ -173,7 +173,8 @@ async function showProject(opened) {
   state.boardId = (opened.boards.some((b) => b.id === last) ? last : opened.boards[0]?.id) ?? null;
   state.session = null;
   chat.sessionChanged();
-  if (opened.sessions[0]) state.session = await run(() => invoke('load_session', { id: opened.sessions[0].id }));
+  // Each board has its own conversation.
+  if (state.boardId) state.session = await run(() => invoke('board_conversation', { board: state.boardId }));
   await refreshFiles();
   state.back = [];
   render();
@@ -283,7 +284,7 @@ function canStartTopic() {
 /** Starts a new topic in the project's conversation: the AI starts fresh after it. */
 async function newTopic() {
   if (!state.open || !canStartTopic()) { $('chat-input').focus(); return; }
-  const s = await run(() => invoke('new_topic'));
+  const s = await run(() => invoke('new_topic', { board: state.boardId }));
   if (!s) return;
   state.session = s;
   chat.sessionChanged();
@@ -454,6 +455,9 @@ async function switchBoard(id, { follow = false, ai = false } = {}) {
   await preview.close();
   $('banner').hidden = true;
   state.boardId = id;
+  // The board's own conversation: the AI doesn't mix boards up.
+  const conv = await run(() => invoke('board_conversation', { board: id }));
+  if (conv && state.boardId === id) { state.session = conv; chat.sessionChanged(); }
   render();
   await run(() => board.show(state.open.project.id, id));
   // A new board has its own undo history: the AI's undo offer is for the board it changed.
@@ -1138,6 +1142,7 @@ $('toggle-chat').addEventListener('click', () => togglePanel('chat'));
 $('add-project').addEventListener('click', chooseFolder);
 $('new-topic').addEventListener('click', newTopic);
 $('open-palette').addEventListener('click', () => palette.open());
+$('side-search').addEventListener('click', () => palette.open());
 $('open-settings').addEventListener('click', () => settings.open());
 document.addEventListener('keydown', onKey, true);
 
