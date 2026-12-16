@@ -31,7 +31,47 @@ code but not finished: their automatic builds are paused for now. Expect rough e
 - **History** of every board, **presentation mode**, **templates**, **export** (PNG, SVG, PDF,
   board files) and a **⌘K** menu for everything.
 - **Claude Code / MCP:** an optional local MCP server lets agents such as Claude Code read and
-  edit your boards (off by default, protected by a token).
+  edit your boards (off by default, protected by a token). See [Use Patoboard from Claude
+  Code](#use-patoboard-from-claude-code).
+
+## Use Patoboard from Claude Code
+
+Patoboard has a built-in [MCP](https://modelcontextprotocol.io) server, so
+[Claude Code](https://claude.com/claude-code) (or any agent that speaks MCP) can work on your
+boards while you watch: read them, look at them, draw diagrams, edit shapes and read the
+project's files.
+
+**Turn it on:** Settings → AI model → **Claude Code** → tick *Let Claude Code use Patoboard*.
+Patoboard shows a command; run it once in a terminal to connect Claude Code:
+
+```bash
+claude mcp add --transport http patoboard http://127.0.0.1:39417/mcp --header "Authorization: Bearer <your token>"
+```
+
+Copy the command from Settings rather than typing it: it holds your own secret token. Then ask
+Claude Code things like *"Look at my Patoboard board and add the missing steps"* or *"Draw the
+architecture of this repo on a new Patoboard board"*.
+
+**What it can do**
+
+| Tool | What it does |
+|---|---|
+| `get_state` | The open project and board, the project's boards and all projects |
+| `open_project`, `open_board`, `create_board` | Switch project or board, or make a new board |
+| `read_board` | The board's shapes and arrows (optionally its XML) |
+| `view_board` | A picture (PNG) of the board |
+| `list_files`, `read_file` | The project's files, and their text (Markdown, code, PDF…) |
+| `add_diagram`, `add_flowchart`, `add_shape`, `insert_step`, `connect` | Draw on the board |
+| `update_label`, `set_kind`, `set_color`, `move_shape`, `delete` | Change what is there |
+
+**Safe by default**
+
+- Off until you turn it on, and it listens only on your own computer (`127.0.0.1`, port 39417).
+- Every request needs the secret token; *New token* in Settings makes a new one, so the old
+  command stops working.
+- Requests from web pages are refused, so a website can't reach it.
+- Claude Code edits only the board you have open, and you watch its cursor draw. Undo, or the
+  board's History, takes its changes back like any other edit.
 
 ## Requirements
 
