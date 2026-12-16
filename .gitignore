@@ -22,3 +22,13 @@ desktop.ini
 .env
 .env.*
 *.log
+
+# Personal data: never commit it (project data, models, app settings and tokens)
+.pboard/
+.board/
+*.gguf
+mcp.json
+settings.json
+projects.json
+*.pem
+*.key
