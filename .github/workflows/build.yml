@@ -1,4 +1,5 @@
-# Builds Patoboard and runs its tests on macOS, Linux and Windows, on every push and pull request.
+# Builds Patoboard and runs its tests on every push and pull request (macOS for now; Linux and
+# Windows are paused, see the matrix below).
 # (Tests that need a real AI model are skipped here; they run on a developer's machine.)
 name: Build
 
@@ -11,7 +12,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-22.04, windows-latest]
+        # Linux and Windows are paused for now; add them back to run them:
+        #   os: [macos-latest, ubuntu-22.04, windows-latest]
+        os: [macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

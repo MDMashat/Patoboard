@@ -13,8 +13,8 @@ it on, the Wikipedia look-up sends search words; links you paste are fetched.)
 
 ![Patoboard: the AI drew a café ordering flow, then added a payment check when asked](docs/screenshot.jpg)
 
-**Status:** early (version 0.0.1). Used day to day on macOS; Linux and Windows are built and tested
-by the Build workflow, but have had little real use yet. Expect rough edges.
+**Status:** early (version 0.0.1). Used day to day on macOS. Linux and Windows support is in the
+code but not finished: their automatic builds are paused for now. Expect rough edges.
 
 ## What it does
 
@@ -94,7 +94,7 @@ The result is unsigned, so macOS and Windows ask you to confirm before opening i
 cd src-tauri && cargo test --lib
 ```
 
-The [Build](.github/workflows/build.yml) workflow builds and tests on macOS, Linux and Windows on every push.
+The [Build](.github/workflows/build.yml) workflow builds and tests on every push (macOS for now).
 
 Slower tests that need a real model or the network are skipped by default; for example, a set of
 everyday requests (flowcharts, mind maps, questions, edits, Arabic) checked against a model:
