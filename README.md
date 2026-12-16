@@ -1,4 +1,8 @@
-# Patoboard
+<p align="center">
+  <img src="design/logo-mdi/app-icon.png" width="128" alt="Patoboard logo: a duck">
+</p>
+
+<h1 align="center">Patoboard</h1>
 
 A whiteboard for your ideas, with an AI that runs entirely on your computer.
 
