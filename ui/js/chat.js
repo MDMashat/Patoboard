@@ -80,6 +80,7 @@ async function reply() {
 
 export function stop() {
   if (!live) return;
+  for (const run of live.runs || []) if (run.state === 'asking') run.decide(false);
   invoke('ai_stop', { request: live.request });
   hooks.stopBoard();
 }
@@ -100,6 +101,62 @@ export function stepState(request, call, state) {
 }
 
 export const liveRequest = () => live?.request ?? null;
+
+/** The AI asks to run a code file: a card with the code, Run and Don't run. Nothing runs until
+ *  you click Run. Resolves with the result for the AI: what it printed, or that you said no. */
+export async function askToRun(request, call) {
+  if (!live || live.request !== request) return { call: call.call, ok: false, error: 'Not run: the answer was stopped.' };
+  stepState(request, call.call, 'doing');
+  const code = await invoke('read_text', { rel: call.path }).catch(() => '');
+  const run = { call: call.call, path: call.path, code, state: 'asking', output: '', exit: null, sandboxed: false };
+  live.runs = [...(live.runs || []), run];
+  updateLive();
+  const ok = await new Promise((resolve) => { run.decide = resolve; });
+  if (!ok) {
+    run.state = 'declined';
+    updateLive();
+    stepState(request, call.call, 'failed');
+    return { call: call.call, ok: false, error: 'The user chose not to run it. Don’t run it again unless they ask.' };
+  }
+  run.state = 'running';
+  updateLive();
+  try {
+    const r = await invoke('run_code_file', { rel: call.path });
+    Object.assign(run, { state: 'done', output: r.output, exit: r.exit, ok: r.ok, ms: r.ms, sandboxed: r.sandboxed });
+    updateLive();
+    stepState(request, call.call, 'done');
+    return { call: call.call, ok: true, exit: r.exit ?? -1, output: r.output || '(it printed nothing)' };
+  } catch (e) {
+    Object.assign(run, { state: 'done', output: String(e), exit: -1, ok: false });
+    updateLive();
+    stepState(request, call.call, 'failed');
+    return { call: call.call, ok: false, error: String(e) };
+  }
+}
+
+/** The card for one run: the code, then Run / Don't run, then what it printed. */
+function runCard(run) {
+  const head = el('div', { class: 'run-head' },
+    el('span', { class: 'run-ic' }, '▶'),
+    el('strong', {}, run.state === 'asking' ? t('Run {file}?', { file: run.path }) : run.path),
+    run.state === 'running' ? el('span', { class: 'muted small' }, t('Running…')) : null,
+    run.state === 'declined' ? el('span', { class: 'tag' }, t('Not run')) : null,
+    run.state === 'done' ? el('span', { class: 'tag' + (run.ok ? '' : ' bad') }, run.exit == null ? t('Stopped') : run.ok ? t('Done in {s} s', { s: ((run.ms || 0) / 1000).toFixed(1) }) : t('Failed (exit {n})', { n: run.exit })) : null);
+  const code = el('details', { class: 'run-code', open: run.state === 'asking' },
+    el('summary', {}, t('The code')), el('pre', { dir: 'ltr' }, run.code || t('(the file could not be read)')));
+  const parts = [head, code];
+  if (run.state === 'asking') {
+    const mac = document.documentElement.dataset.platform === 'mac';
+    parts.push(el('p', { class: 'muted small' }, mac
+      ? t('It runs in the project folder for at most 30 seconds, with no network, and can only change files inside the project.')
+      : t('It runs in the project folder for at most 30 seconds. Only run code you are happy to run on this computer.')),
+      el('div', { class: 'run-actions' },
+        el('button', { class: 'ghost-btn small', onclick: () => run.decide(false) }, t('Don’t run')),
+        el('button', { class: 'primary small', onclick: () => run.decide(true) }, t('Run'))));
+  }
+  if (run.state === 'done') parts.push(el('pre', { class: 'run-output', dir: 'ltr' }, run.output || t('(it printed nothing)')));
+  return el('div', { class: 'run-card' }, ...parts);
+}
 
 async function regenerate(index) {
   const st = S();
@@ -494,6 +551,7 @@ function liveTurn() {
 function fillLive(node) {
   const parts = [aiName(live.model)];
   if (live.steps.length) parts.push(editsCard(live.steps, { liveCard: true }));
+  for (const run of live.runs || []) parts.push(runCard(run));
   const doing = { reading: 'Reading', searching: 'Searching the project’s files', web: 'Searching sources' }[live.phase];
   if (doing && !live.text) {
     parts.push(el('div', { class: 'thinking' }, el('span', { class: 'duck bob' }),

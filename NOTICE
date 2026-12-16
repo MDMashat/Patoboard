@@ -33,3 +33,5 @@ Software used at run time, not included in this repository:
   (for example Atomic Chat, Apache License 2.0).
 - The Qwen AI models (Apache License 2.0) are downloaded from Hugging Face
   when the user chooses them.
+
+Eclipse Layout Kernel (ELK), bundled with the draw.io editor: lays out the AI's diagrams. Eclipse Public License 2.0.

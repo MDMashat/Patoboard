@@ -113,7 +113,9 @@ fn clean(text: &str) -> String {
 pub fn asks_to_search(text: &str) -> bool {
     let t = text.to_lowercase();
     ["search", "look up", "lookup", "google", "wikipedia", "on the web", "online", "latest", "who is", "who was", "when did", "when was",
-     "ابحث", "بحث", "ويكيبيديا", "من هو", "من هي", "متى", "الإنترنت", "الانترنت"]
+     // "متى" alone is too wide ("ومتى يحتاج المريض…" asks about the board): only dates of events.
+     "ابحث", "بحث", "ويكيبيديا", "من هو", "من هي", "متى ولد", "متى توفي", "متى تأسس", "متى حدث", "متى بدأ", "متى انتهى", "متى كان",
+     "الإنترنت", "الانترنت"]
         .iter()
         .any(|k| t.contains(k))
 }
@@ -135,6 +137,8 @@ mod tests {
 
     #[test]
     fn notices_search_requests() {
+        assert!(!asks_to_search("اشرح لي خطوات المخطط على اللوحة، ومتى يحتاج المريض إلى دواء إضافي."));
+        assert!(asks_to_search("متى ولد الملك عبدالعزيز؟"));
         assert!(asks_to_search("Search the web for the founders of Patagonia"));
         assert!(asks_to_search("ابحث عن تاريخ تأسيس الرياض"));
         assert!(!asks_to_search("Add a step after verify email"));

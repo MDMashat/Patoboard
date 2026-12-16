@@ -23,7 +23,11 @@ code but not finished: their automatic builds are paused for now. Expect rough e
   folder (PDFs, notes, images, code) can be put on the board and previewed.
 - **An AI that draws.** "Design a flowchart of how a payment works", "add a Cancel step after
   the check", "turn this box into a database". It plans the diagram, picks shapes by meaning
-  (decisions, databases, people…), and you watch its cursor draw. One click undoes its changes.
+  (decisions, databases, people…), lays it out so arrows go around shapes (ELK), and you watch its cursor draw. One click undoes its changes.
+- **Code on the board.** Ask for a script or an exact calculation: the AI saves a Python or
+  JavaScript file in the project and puts it on the board. It runs only when you click **Run**:
+  in the project folder, for at most 30 seconds, and on macOS with no network and no writing
+  outside the project. The output comes back to the AI; it can run the same file again later.
 - **An AI that reads.** It sees the board (shapes, their kinds, colours and connections), what
   you selected and your project's files.
 - **Trusted sources, cited.** If you allow it, the AI looks facts up on Wikipedia, and health or

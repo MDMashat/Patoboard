@@ -27,7 +27,7 @@ notify = "8"
 git2 = { version = "0.20", default-features = false }
 # AI: talking to the local engine, downloads from Hugging Face / GitHub, checksums.
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
-tokio = { version = "1", features = ["sync", "time", "rt"] }
+tokio = { version = "1", features = ["sync", "time", "rt", "process"] }
 sha2 = "0.10"
 # Reading board XML for the AI's summary.
 roxmltree = "0.20"

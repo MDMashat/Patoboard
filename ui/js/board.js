@@ -769,6 +769,55 @@ export function tool(name, { here = false } = {}) {
   if (name !== 'arrow') graph.startEditingAtCell(cell);
 }
 
+/** Places a diagram's shapes and routes its arrows with ELK's layered layout (bundled with the
+ *  editor): shapes in rows with few crossings, and arrows that go around shapes instead of
+ *  through them. Returns what `layoutDiagram` does plus `routes` (arrow → points relative to the
+ *  diagram's top-left: start, bends, end), or null when ELK isn't there or fails. */
+async function elkLayout(nodes, arrows, layout, W, H) {
+  const win = frame.contentWindow;
+  if (!win?.ELK || nodes.length < 2) return null;
+  const right = layout === 'right';
+  const ids = new Set(nodes.map((n) => n.key));
+  const inner = arrows.filter((a) => ids.has(a.from.key) && ids.has(a.to.key) && a.from.key !== a.to.key);
+  const graph = {
+    id: 'root',
+    layoutOptions: {
+      'elk.algorithm': 'layered', 'elk.direction': right ? 'RIGHT' : 'DOWN', 'elk.edgeRouting': 'ORTHOGONAL',
+      'elk.spacing.nodeNode': '40', 'elk.layered.spacing.nodeNodeBetweenLayers': '60',
+      'elk.spacing.edgeNode': '25', 'elk.layered.spacing.edgeNodeBetweenLayers': '25', 'elk.spacing.edgeEdge': '15',
+      'elk.layered.nodePlacement.strategy': 'NETWORK_SIMPLEX',
+      'elk.layered.nodePlacement.favorStraightEdges': 'true',
+      // Keep the AI's order of steps where it can (the first branch stays on the left).
+      'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
+      'elk.edgeLabels.inline': 'false',
+    },
+    children: nodes.map((n) => ({ id: n.key, width: W, height: H })),
+    edges: inner.map((a, i) => ({ id: 'e' + i, sources: [a.from.key], targets: [a.to.key],
+      labels: a.label ? [{ text: a.label, width: 8 * a.label.length + 8, height: 16 }] : [] })),
+  };
+  let out;
+  try { out = await new win.ELK().layout(graph); } catch (e) { console.warn('ELK layout failed', e); return null; }
+  const at = {};
+  for (const c of out.children) at[c.id] = { x: Math.round(c.x), y: Math.round(c.y) };
+  const routes = new Map();
+  for (const e of out.edges || []) {
+    const s = e.sections?.[0];
+    if (!s) continue;
+    routes.set(inner[Number(e.id.slice(1))], [s.startPoint, ...(s.bendPoints || []), s.endPoint].map((p) => ({ x: Math.round(p.x), y: Math.round(p.y) })));
+  }
+  // Drawn top to bottom (left to right), like a person would.
+  const order = [...nodes].sort((a, b) => (right ? at[a.key].x - at[b.key].x || at[a.key].y - at[b.key].y : at[a.key].y - at[b.key].y || at[a.key].x - at[b.key].x));
+  const xs = Object.values(at);
+  return { at, order, routes, width: Math.max(...xs.map((p) => p.x)) + W, height: Math.max(...xs.map((p) => p.y)) + H };
+}
+
+/** Where an arrow's route meets a shape, as the editor's exit/entry point (0–1 across it). */
+function sidePoint(p, box) {
+  const fx = Math.min(1, Math.max(0, (p.x - box.x) / box.width));
+  const fy = Math.min(1, Math.max(0, (p.y - box.y) / box.height));
+  return { fx: Math.round(fx * 100) / 100, fy: Math.round(fy * 100) / 100 };
+}
+
 /** Places a diagram's shapes: a tidy tree (or a top-down / left-right flow). Each shape hangs
  *  under its first parent; several roots sit side by side. Returns positions relative to
  *  the diagram's top-left, the drawing order (parents first) and the size. */
@@ -1004,7 +1053,7 @@ async function typeInto(cell, text, k) {
 
 /** Applies checked calls one by one. `onStep(call, state)` reports 'doing', 'done' or 'failed'.
  *  Returns [{ call, ok, id?, error? }] for the calls that were tried. */
-export async function applyEdits(calls, { speed = 'normal', onStep = () => {}, fileInfo = async () => null, newBoard = async () => null } = {}) {
+export async function applyEdits(calls, { speed = 'normal', onStep = () => {}, fileInfo = async () => null, newBoard = async () => null, writeCode = async () => { throw new Error('Code files are not available.'); } } = {}) {
   const results = [];
   if (!ui) return calls.map((c) => ({ call: c.call, ok: false, error: 'The board is not open.' }));
   if (!run) beginAiRun();
@@ -1026,6 +1075,30 @@ export async function applyEdits(calls, { speed = 'normal', onStep = () => {}, f
       };
       let id = null;
       switch (call.op) {
+        case 'write_code': {
+          // The file is saved in the project, then shown on the board (once: rewriting it
+          // keeps the icon where it is).
+          const rel = await writeCode(call.path, call.code);
+          let icon = Object.values(model.cells).find((c) => fileOf(c) === rel);
+          if (!icon) {
+            const info = (await fileInfo(rel)) || { rel, name: rel.split('/').pop(), kind: 'code', ext: rel.split('.').pop() };
+            const near = call.near ? model.getCell(call.near) : null;
+            let spot;
+            if (near) spot = spotNear(near, 'right', 48, 60, null);
+            else { const v = visibleArea(); spot = freeSpot(Math.round(v.x + v.width - 140), Math.round(v.y + 60), 48, 60); }
+            if (k) { say('moving'); await glide(() => toScreen(spot.x + 24, spot.y + 30), 500 * k); await click(); }
+            const doc = frame.contentWindow.mxUtils.createXmlDocument();
+            const obj = doc.createElement('UserObject');
+            obj.setAttribute('label', frame.contentWindow.mxUtils.htmlEntities(info.name));
+            obj.setAttribute('patoboard-file', rel);
+            model.beginUpdate();
+            try { icon = graph.insertVertex(parent, null, obj, spot.x, spot.y, 48, 60, iconStyle(info.kind, info.ext)); }
+            finally { model.endUpdate(); }
+          }
+          results.push({ call: call.call, ok: true, id: icon.id });
+          onStep(call, 'done');
+          continue;
+        }
         case 'add_shape': {
           const kind = KIND[call.kind] || KIND.rounded;
           const near = call.near ? get(call.near) : null;
@@ -1168,6 +1241,7 @@ export async function applyEdits(calls, { speed = 'normal', onStep = () => {}, f
           const W = 160, H = 60;
           const keys = {};
           const made = [];
+          const routed = new Map(); // arrow → its route on the board (from the layout)
           // New shapes hang under the shape already on the board they connect from; the rest
           // form their own diagram in free space (or next to `near`).
           const anchorOf = new Map();
@@ -1185,11 +1259,13 @@ export async function applyEdits(calls, { speed = 'normal', onStep = () => {}, f
             const set = new Set(members);
             const nodes = call.nodes.filter((n) => set.has(n.key));
             const arrows = call.arrows.filter((a) => set.has(a.from.key) && set.has(a.to.key));
-            const pos = layoutDiagram(nodes, arrows, call.layout, W, H);
+            const pos = (await elkLayout(nodes, arrows, call.layout, W, H)) || layoutDiagram(nodes, arrows, call.layout, W, H);
             const base = anchor ? get(anchor) : (call.near ? get(call.near) : null);
             let at;
             if (base) at = spotNear(base, call.layout === 'right' ? 'right' : 'below', pos.width, pos.height, null);
             else { const v = visibleArea(); at = freeSpot(Math.round(v.x + v.width / 2 - pos.width / 2), Math.round(v.y + 40), pos.width, pos.height); }
+            // The arrows' routes, on the board.
+            for (const [a, pts] of pos.routes || []) routed.set(a, pts.map((p) => ({ x: at.x + p.x, y: at.y + p.y })));
             for (const n of pos.order) {
               if (stopRequested && made.length) break; // a Stop keeps what is drawn so far
               const p = pos.at[n.key];
@@ -1219,7 +1295,16 @@ export async function applyEdits(calls, { speed = 'normal', onStep = () => {}, f
           const edgeStyle = call.layout === 'right' ? 'edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;' : 'edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;';
           for (const a of call.arrows) {
             const f = endCell(a.from), t = endCell(a.to);
-            if (f && t) graph.insertEdge(parent, null, a.label || '', f, t, edgeStyle);
+            if (!f || !t) continue;
+            const pts = routed.get(a);
+            if (!pts || pts.length < 2) { graph.insertEdge(parent, null, a.label || '', f, t, edgeStyle); continue; }
+            // The route the layout found: it leaves and enters where it planned, through its bends.
+            const out = sidePoint(pts[0], f.geometry), into = sidePoint(pts.at(-1), t.geometry);
+            const style = `edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;exitX=${out.fx};exitY=${out.fy};exitDx=0;exitDy=0;entryX=${into.fx};entryY=${into.fy};entryDx=0;entryDy=0;`;
+            const edge = graph.insertEdge(parent, null, a.label || '', f, t, style);
+            const geo = edge.geometry.clone();
+            geo.points = pts.slice(1, -1).map((p) => new (frame.contentWindow.mxPoint)(p.x, p.y));
+            model.setGeometry(edge, geo);
           }
           results.push({ call: call.call, ok: true, id: made[0] ?? null, ids: made, keys });
           onStep(call, 'done');

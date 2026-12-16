@@ -15,6 +15,8 @@ pub struct Files {
     pub listed: Vec<index::Listed>,
     /// Offer `search_files` (the "all project files" scope).
     pub search: bool,
+    /// The model's memory in tokens: long tool work is condensed to stay inside it.
+    pub ctx: usize,
 }
 
 /// For the last message: (offer the board tools, it clearly asks for a change).
@@ -59,10 +61,13 @@ pub async fn web_look_up(
             english = Some(q.clone());
         }
         shown("Wikipedia", &q);
+        // Wikipedia's search returns loosely related pages too ("Human microbiome" for a diabetes
+        // question): a title must share a word with the query or the question.
         let titles: Vec<String> = crate::websearch::titles(&q, lang)
             .await
             .into_iter()
             .filter(|t| !removed.iter().any(|r| r.ends_with(&format!("/{}", t.replace(' ', "_")))))
+            .filter(|t| shares_words(t, &format!("{q} {question}"), 1))
             .collect();
         if titles.is_empty() {
             continue;
@@ -83,6 +88,11 @@ pub async fn web_look_up(
                 found.extend(crate::scholar::openalex(&q, 6).await);
             }
             found.retain(|h| !removed.contains(&h.url) && !hits.iter().any(|x| x.url == h.url));
+            // An article's title must be about the query: all of a short query's main words,
+            // two thirds of a longer one's.
+            let n = key_words(&q).len();
+            let need = if n <= 2 { n.max(1) } else { (n * 2).div_ceil(3) };
+            found.retain(|h| shares_words(&h.title, &q, need));
             if !found.is_empty() {
                 let titles: Vec<String> = found.iter().map(|h| format!("{} ({})", h.title, h.cite.year)).collect();
                 let chosen = choose_titles(port, question, &titles, 2, cancel).await;
@@ -136,6 +146,7 @@ pub async fn search_query(port: u16, question: &str, arabic: bool, cancel: &Atom
     ];
     let a = chat::stream(port, &ask, None, false, cancel, |_, _| {}).await.ok()?;
     let q = a.text.lines().map(str::trim).find(|l| !l.is_empty())?.trim_matches(['"', '“', '”', '«', '»', '\'', '.']).trim().to_string();
+    let q = without_drawing_words(&q);
     (!q.is_empty() && q.chars().count() <= 100).then_some(q)
 }
 
@@ -378,6 +389,113 @@ fn claims_edits(text: &str) -> bool {
         .any(|p| t.contains(p))
 }
 
+/// Whether a reply is a tool call written as text instead of made (`{"name": "add_diagram", "arguments": …`).
+fn looks_like_call(text: &str) -> bool {
+    // Also after a sentence: "Now I will run it: ```json {"name": "run_code", …}".
+    let Some(name) = text.find("\"name\"") else { return false };
+    text[..name].contains('{') && (text[name..].contains("\"arguments\"") || text[name..].contains("\"parameters\""))
+}
+
+const STOP_WORDS: &[&str] = &[
+    "the", "and", "for", "with", "from", "that", "this", "what", "how", "does", "about", "into", "their", "there",
+    "which", "when", "where", "research", "study", "studies", "evidence", "based", "according", "options", "effect", "effects",
+    "type", "types", "kind", "kinds", "main",
+];
+
+/// Words about the drawing, not the topic: they only confuse a search.
+const DRAWING_WORDS: &[&str] = &[
+    "flowchart", "flowcharts", "flow chart", "diagram", "diagrams", "mind map", "mindmap", "chart", "draw", "drawing",
+    "board", "steps", "step", "process", "processes", "map", "timeline", "graph",
+    "مخطط", "مخططا", "خريطة ذهنية", "ارسم", "رسم", "خطوات", "لوحة",
+];
+
+/// A search query without the words about the drawing ("diabetes treatment flowchart" → "diabetes treatment").
+pub fn without_drawing_words(q: &str) -> String {
+    let mut out = format!(" {} ", q.to_lowercase());
+    for w in DRAWING_WORDS {
+        out = out.replace(&format!(" {w} "), " ");
+    }
+    let out = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    if out.is_empty() { q.to_string() } else { out }
+}
+
+/// The main words of a text (4 letters or more, not common words), cut to a short stem so
+/// "treatments" meets "treatment".
+fn key_words(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for w in text.to_lowercase().split(|c: char| !c.is_alphanumeric()) {
+        if w.chars().count() >= 4 && !STOP_WORDS.contains(&w) {
+            let stem: String = w.chars().take(6).collect();
+            if !out.contains(&stem) {
+                out.push(stem);
+            }
+        }
+    }
+    out
+}
+
+/// Whether `title` has at least `need` of the main words of `query`.
+fn shares_words(title: &str, query: &str, need: usize) -> bool {
+    let t = key_words(title);
+    key_words(query).iter().filter(|w| t.contains(w)).count() >= need
+}
+
+/// Whether an answer says it ran code ("The script has been executed…", "تم تشغيل الكود").
+fn claims_a_run(text: &str) -> bool {
+    let t = text.to_lowercase();
+    ["has been executed", "was executed", "i ran the", "i've run", "i have run", "after running", "running the script", "the script ran",
+     "the script has been run", "executed the script", "تم تشغيل", "شغلت الكود", "شغّلت", "بعد تشغيل"]
+        .iter()
+        .any(|w| t.contains(w))
+}
+
+/// A complete tool call written as text: `{"name": "add_diagram", "arguments": {…}}`.
+fn call_in_text(text: &str, round: usize) -> Option<chat::ToolCall> {
+    let start = text.find('{')?;
+    let end = text.rfind('}')?;
+    let v: Value = serde_json::from_str(&text[start..=end]).ok()?;
+    let name = v["name"].as_str()?.to_string();
+    let args = if v["arguments"].is_object() { &v["arguments"] } else { &v["parameters"] };
+    if !args.is_object() {
+        return None;
+    }
+    Some(chat::ToolCall { id: format!("text_call_{round}"), name, arguments: args.to_string() })
+}
+
+/// Keeps the prompt inside `ctx`: when it gets near the end, the tool steps of this answer
+/// (calls and results) except the latest are replaced by one note listing what was done.
+fn condense_steps(messages: &mut Vec<Value>, edits: &[String], ctx: usize, tools: &Value) {
+    let size = |m: &[Value]| chat::estimate_tokens(&Value::Array(m.to_vec()).to_string()) + chat::estimate_tokens(&tools.to_string());
+    let room = (ctx / 4).clamp(1024, 3072);
+    if size(messages) + room < ctx {
+        return;
+    }
+    // The steps: assistant messages with tool calls, and tool results.
+    let is_step = |m: &Value| m["role"] == "tool" || (m["role"] == "assistant" && m["tool_calls"].is_array());
+    let steps: Vec<usize> = (0..messages.len()).filter(|&i| is_step(&messages[i])).collect();
+    // Keep the latest call and its results (the model needs them to go on).
+    let Some(&last_call) = steps.iter().rev().find(|&&i| messages[i]["role"] == "assistant") else { return };
+    let old: Vec<usize> = steps.into_iter().filter(|&i| i < last_call).collect();
+    if old.is_empty() {
+        return;
+    }
+    let first = old[0];
+    let done = if edits.is_empty() { "(no changes yet)".to_string() } else { edits.iter().map(|e| format!("- {e}")).collect::<Vec<_>>().join("\n") };
+    let note = json!({"role": "user", "content": format!(
+        "[Patoboard note — not from the user] To save memory, your earlier tool steps in this answer were condensed. \
+         Done so far:\n{done}")});
+    let mut kept: Vec<Value> = Vec::new();
+    for (i, m) in messages.drain(..).enumerate() {
+        if i == first {
+            kept.push(note.clone());
+        }
+        if !old.contains(&i) {
+            kept.push(m);
+        }
+    }
+    *messages = kept;
+}
+
 /// How an answer ended.
 #[derive(Default)]
 pub struct Outcome {
@@ -477,7 +595,14 @@ pub async fn run<F: std::future::Future<Output = Value>>(
                  Afterwards, tell the user in one plain sentence what you drew (no kinds, keys or brackets).")}));
         }
     }
-    let tool_list = tools::definitions(files.search, editing);
+    let mut tool_list = tools::definitions(files.search, editing);
+    // Code files: offered when asked for, or when one is on the board to run again.
+    let code_on_board = board.items.iter().any(|i| i.file.as_deref().is_some_and(|f| crate::code::check_path(f).is_ok()));
+    if crate::code::wanted(&question) || (editing && code_on_board) {
+        if let (Some(list), Some(more)) = (tool_list.as_array_mut(), tools::code_tools().as_array()) {
+            list.extend(more.iter().cloned());
+        }
+    }
     let mut checks = 0;
     // Edits made when the model was last asked to check (it is asked again only after new ones).
     let mut checked_at: Option<usize> = None;
@@ -490,6 +615,11 @@ pub async fn run<F: std::future::Future<Output = Value>>(
     let mut narration = String::new();
     let (mut first_prompt, mut last_prompt, mut completion, mut total) = (0u64, 0u64, 0u64, 0u64);
     let mut echoed = false;
+    let mut run_nudged = false;
+    let mut code_nudged = false;
+    // The last code run ended in an error (cleared when the model acts on it).
+    let mut run_failed = false;
+    let mut fix_nudges = 0;
 
     let mut reasoning = String::new();
     let mut edits: Vec<String> = Vec::new();
@@ -505,6 +635,9 @@ pub async fn run<F: std::future::Future<Output = Value>>(
         let mut last = Instant::now() - Duration::from_secs(1);
         // Thinking makes small models slow and wordy when drawing; it is kept for questions.
         let forced = std::mem::take(&mut force);
+        // Each tool step adds its call and result: near the end of the model's memory, the
+        // older steps are condensed into one note of what was done.
+        condense_steps(&mut messages, &edits, files.ctx, &tool_list);
         let a = chat::stream_with(port, &messages, Some(&tool_list), forced, thinking && !editing, cancel, |r, t| {
             // A few updates a second is smooth enough and keeps the window light.
             if last.elapsed() >= Duration::from_millis(50) {
@@ -513,7 +646,7 @@ pub async fn run<F: std::future::Future<Output = Value>>(
             }
         })
         .await;
-        let a = match a {
+        let mut a = match a {
             Ok(a) => a,
             // A tool call the engine couldn't read (cut off, or broken JSON): the model is told
             // and tries again, instead of the whole answer failing.
@@ -551,6 +684,37 @@ pub async fn run<F: std::future::Future<Output = Value>>(
             stopped = true;
             break;
         }
+        // A tool call written out as text (```json {"name": …): the engine didn't take it as a
+        // call, usually because it was cut off when the model's memory ran out. It is never shown
+        // as the answer: the model tries again in smaller pieces, then the user is told.
+        // Some models write the call as text in a ```json block: a complete one is made as a call.
+        if a.tool_calls.is_empty() && looks_like_call(&a.text) {
+            if let Some(call) = call_in_text(&a.text, round) {
+                if texts.last() == Some(&a.text) {
+                    texts.pop();
+                }
+                a.tool_calls = vec![call];
+                a.text = String::new();
+            }
+        }
+        if a.tool_calls.is_empty() && looks_like_call(&a.text) {
+            texts.pop();
+            if bad_calls < 2 && !cancel.load(Ordering::Relaxed) {
+                bad_calls += 1;
+                messages.push(json!({"role": "user", "content":
+                    "[Patoboard check — not from the user] Your tool call came out as text, so nothing happened. \
+                     Call the tool itself, with smaller pieces: at most 8 shapes per call."}));
+                force = editing;
+                continue;
+            }
+            let arabic = question.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c));
+            texts.push(if arabic {
+                "لم يكتمل الرسم: نفدت ذاكرة النموذج. ارفع الذاكرة من الإعدادات ← نموذج الذكاء الاصطناعي، أو اطلب خطوات أقل.".into()
+            } else {
+                "The drawing was cut off: the model ran out of memory. Raise Memory in Settings → AI model, or ask for fewer steps.".into()
+            });
+            break;
+        }
         if a.tool_calls.is_empty() {
             // Small models often make one change and stop. When the user asked for changes,
             // the model sees the board as it is now and is asked whether everything is done.
@@ -567,6 +731,54 @@ pub async fn run<F: std::future::Future<Output = Value>>(
                     Answer it now, using the board above."}));
                 texts.pop();
                 continue;
+            }
+            // "Write a script… and run it": written, then "let's run it" and nothing. The model is
+            // told to make the run (you still approve it).
+            // Asked for code, and none written or run: small models copy an earlier "The script has
+            // been executed…" and make up its output. Nothing has run: it is told so.
+            let coded = edits.iter().any(|e| e.starts_with("Write ") || e.starts_with("Run "));
+            if !coded && !code_nudged && crate::code::wanted(&question) && crate::code::asks_to_run(&question) && !cancel.load(Ordering::Relaxed) {
+                code_nudged = true;
+                let on_board: Vec<String> = board.items.iter().filter_map(|i| i.file.clone()).filter(|f| crate::code::check_path(f).is_ok()).collect();
+                let what = if on_board.is_empty() {
+                    "Call write_code to save the script now, then run_code.".to_string()
+                } else {
+                    format!("Code files on the board: {}. To run one of them again, call run_code with its path (don't rewrite it); \
+                             for new code, call write_code first.", on_board.join(", "))
+                };
+                messages.push(json!({"role": "assistant", "content": a.text}));
+                messages.push(json!({"role": "user", "content": format!(
+                    "[Patoboard check — not from the user] No code has been run in this answer, so there are no results yet: \
+                     don't describe any. {what}")}));
+                texts.pop();
+                force = true;
+                continue;
+            }
+            // The last run failed and the model says it will fix it ("Let's save and run the
+            // corrected script"): it is told to do so with the tools.
+            if run_failed && fix_nudges < 2 && !cancel.load(Ordering::Relaxed) {
+                fix_nudges += 1;
+                run_failed = false;
+                messages.push(json!({"role": "assistant", "content": a.text}));
+                messages.push(json!({"role": "user", "content":
+                    "[Patoboard check — not from the user] The run failed and nothing was fixed yet. If you can fix it, call write_code \
+                     with the whole corrected file, then run_code; otherwise tell the user what went wrong."}));
+                texts.pop();
+                force = true;
+                continue;
+            }
+            let written = edits.iter().filter_map(|e| e.strip_prefix("Write ")).last().map(String::from);
+            if let Some(path) = written {
+                if !run_nudged && crate::code::asks_to_run(&question) && !edits.iter().any(|e| e.starts_with("Run ")) && !cancel.load(Ordering::Relaxed) {
+                    run_nudged = true;
+                    messages.push(json!({"role": "assistant", "content": a.text}));
+                    messages.push(json!({"role": "user", "content": format!(
+                        "[Patoboard check — not from the user] You wrote {path} but did not run it. Call run_code with path \"{path}\" now; \
+                         the user will approve the run.")}));
+                    texts.pop();
+                    force = true;
+                    continue;
+                }
             }
             if asks_user(&a.text) {
                 break;
@@ -661,7 +873,13 @@ pub async fn run<F: std::future::Future<Output = Value>>(
                     labels.extend(written_labels(call));
                     remember(&mut board, call, r);
                     let mut ok = json!({"ok": true});
-                    for k in ["id", "ids", "keys"] {
+                    if call["op"] == "run_code" {
+                        run_failed = r["exit"].as_i64() != Some(0);
+                    }
+                    if call["op"] == "write_code" {
+                        run_failed = false;
+                    }
+                    for k in ["id", "ids", "keys", "exit", "output"] {
                         if !r[k].is_null() {
                             ok[k] = r[k].clone();
                         }
@@ -698,6 +916,15 @@ pub async fn run<F: std::future::Future<Output = Value>>(
     }
     if text.is_empty() && !edits.is_empty() && !stopped {
         text = "Done: the changes are on the board.".into();
+    }
+    // An answer that says code ran when nothing ran: its "results" are made up.
+    if !edits.iter().any(|e| e.starts_with("Run ")) && claims_a_run(&text) {
+        let arabic = question.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c));
+        text.push_str(if arabic {
+            "\n\n⚠️ **تنبيه:** لم يُشغَّل أي كود في هذه الإجابة، فهذه النتائج ليست من تشغيله."
+        } else {
+            "\n\n⚠️ **Note:** no code was run in this answer, so these results did not come from running it."
+        });
     }
     Ok(Outcome {
         prompt_tokens: last_prompt,
@@ -845,6 +1072,14 @@ fn completion_check(board: &tools::Board, edits: &[String]) -> String {
 fn remember(board: &mut tools::Board, call: &Value, result: &Value) {
     let s = |v: &Value| v.as_str().unwrap_or("").to_string();
     match call["op"].as_str() {
+        Some("write_code") => {
+            if let Some(id) = result["id"].as_str() {
+                let path = s(&call["path"]);
+                if !board.items.iter().any(|i| i.file.as_deref() == Some(path.as_str())) {
+                    board.add(tools::Item { id: id.to_string(), label: path.clone(), kind: "file".into(), file: Some(path), ..Default::default() });
+                }
+            }
+        }
         Some("add_shape") => board.add(tools::Item {
             id: s(&result["id"]),
             label: s(&call["label"]),
@@ -858,6 +1093,7 @@ fn remember(board: &mut tools::Board, call: &Value, result: &Value) {
             source: s(&call["from"]),
             target: s(&call["to"]),
             kind: String::new(),
+            file: None,
         }),
         Some("add_diagram") => {
             let nodes = call["nodes"].as_array().cloned().unwrap_or_default();
@@ -871,7 +1107,7 @@ fn remember(board: &mut tools::Board, call: &Value, result: &Value) {
             let end = |e: &Value| e["id"].as_str().map(String::from).or_else(|| e["key"].as_str().and_then(|k| ids[k].as_str()).map(String::from));
             for (n, a) in call["arrows"].as_array().into_iter().flatten().enumerate() {
                 if let (Some(f), Some(t)) = (end(&a["from"]), end(&a["to"])) {
-                    board.add(tools::Item { id: format!("diagram-edge-{n}-{f}"), label: s(&a["label"]), edge: true, source: f, target: t, kind: String::new() });
+                    board.add(tools::Item { id: format!("diagram-edge-{n}-{f}"), label: s(&a["label"]), edge: true, source: f, target: t, kind: String::new(), file: None });
                 }
             }
         }
@@ -990,6 +1226,59 @@ mod how_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn sources_must_be_about_the_question() {
+        let q = "type 2 diabetes treatment options";
+        assert!(!shares_words("Human microbiome", q, 1));
+        assert!(shares_words("Type 2 diabetes", q, 1));
+        assert!(!shares_words("Glycogen storage disease type V", q, 1));
+        assert_eq!(without_drawing_words("Diabetes Type 2 treatment flowchart"), "diabetes type 2 treatment");
+        let need = 2; // "diabetes treatment": both words
+        assert!(shares_words("Medical Antihyperglycaemic Treatment of Type 2 Diabetes Mellitus", q, need));
+        assert!(!shares_words("Discovery of 318 new risk loci for type 2 diabetes", q, need));
+        assert!(!shares_words("Proceedings of the 3rd IPLeiria's International Health Congress", q, need));
+        assert!(!shares_words("Recognising, quantifying and accounting for classification uncertainty", q, need));
+    }
+
+    #[test]
+    fn notices_claimed_runs() {
+        assert!(claims_a_run("The script has been executed, and here is the result: ran"));
+        assert!(claims_a_run("تم تشغيل الكود والنتيجة 7.3"));
+        assert!(!claims_a_run("I wrote the script. Click Run to see the result."));
+    }
+
+    #[test]
+    fn text_calls_and_condensing() {
+        let t = "```json\n{\"name\": \"add_diagram\", \"arguments\": {\"nodes\": [{\"label\": \"A\"}]}}\n```";
+        assert!(looks_like_call(t));
+        let c = call_in_text(t, 2).unwrap();
+        assert_eq!((c.name.as_str(), c.id.as_str()), ("add_diagram", "text_call_2"));
+        assert!(c.arguments.contains("\"label\":\"A\""));
+        let prose = "The script has been saved. Now, I will run it:\n```json\n{\"name\": \"run_code\", \"arguments\": {\"path\": \"scripts/a.py\"}}\n```";
+        assert!(looks_like_call(prose));
+        assert_eq!(call_in_text(prose, 1).unwrap().name, "run_code");
+        assert!(!looks_like_call("Use a dict like {\"a\": 1} for this."));
+        // Cut off: not a call (the model is asked again).
+        assert!(call_in_text("```json\n{\"name\": \"add_diagram\", \"arguments\": {\"nodes\": [", 0).is_none());
+
+        let big = "x".repeat(9000);
+        let call = |id: &str| json!({"role": "assistant", "content": "", "tool_calls": [{"id": id, "type": "function", "function": {"name": "add_shape", "arguments": big}}]});
+        let result = |id: &str| json!({"role": "tool", "tool_call_id": id, "content": big});
+        let mut m = vec![json!({"role": "system", "content": "s"}), json!({"role": "user", "content": "q"}),
+            call("a"), result("a"), call("b"), result("b"), call("c"), result("c")];
+        condense_steps(&mut m, &["Add “A”".into()], 8192, &json!([]));
+        let roles: Vec<&str> = m.iter().map(|x| x["role"].as_str().unwrap()).collect();
+        assert_eq!(roles, ["system", "user", "user", "assistant", "tool"]);
+        assert!(m[2]["content"].as_str().unwrap().contains("Add “A”"));
+        assert_eq!(m[4]["tool_call_id"], "c");
+        // Plenty of room: nothing changes.
+        let mut small = vec![json!({"role": "system", "content": "s"}), call("a")];
+        small[1]["tool_calls"][0]["function"]["arguments"] = json!("{}");
+        let before = small.clone();
+        condense_steps(&mut small, &[], 8192, &json!([]));
+        assert_eq!(small, before);
+    }
+
     use super::*;
 
     /// Asks the real model on this Mac to edit the starter board, with a stand-in board.
@@ -1025,7 +1314,7 @@ mod tests {
                 port,
                 chat::build(&system, &history, 8192, None),
                 tools::Board::from_xml(crate::board::STARTER_BOARD),
-                Files { root: tmp.clone(), listed: Vec::new(), search: false },
+                Files { root: tmp.clone(), listed: Vec::new(), search: false, ctx: 8192 },
                 Vec::new(),
                 false,
                 &cancel,
@@ -1094,7 +1383,7 @@ mod tests {
             let mut seen: Vec<Value> = Vec::new();
             let t = Instant::now();
             let out = run(port, chat::build(&system, &[msg(q)], 8192, None), tools::Board::default(),
-                Files { root: root.clone(), listed: listed.clone(), search: false }, vec!["docs/spec.md".into()], false, &cancel, |_, _| {},
+                Files { root: root.clone(), listed: listed.clone(), search: false, ctx: 8192 }, vec!["docs/spec.md".into()], false, &cancel, |_, _| {},
                 |calls: Vec<Value>| {
                     seen.extend(calls.iter().cloned());
                     let out = Value::Array(calls.iter().map(|c| {
@@ -1120,7 +1409,7 @@ mod tests {
             let found: Vec<String> = passages.iter().map(|p| p.0.clone()).collect();
             let t = Instant::now();
             let out = run(port, chat::build(&system, &[msg(q2)], 8192, None), tools::Board::default(),
-                Files { root: root.clone(), listed: listed.clone(), search: true }, found, false, &cancel, |e, p| {
+                Files { root: root.clone(), listed: listed.clone(), search: true, ctx: 8192 }, found, false, &cancel, |e, p| {
                     if e == "ai-status" { eprintln!("  {p}"); }
                 },
                 |_calls: Vec<Value>| async { json!([]) }).await.unwrap();
@@ -1160,7 +1449,7 @@ mod tests {
             let mut seen: Vec<Value> = Vec::new();
             let t = Instant::now();
             let out = run(port, chat::build(&system, &history, 8192, None), tools::Board::from_xml(crate::board::STARTER_BOARD),
-                Files { root: tmp.clone(), listed: Vec::new(), search: false }, Vec::new(), false, &cancel,
+                Files { root: tmp.clone(), listed: Vec::new(), search: false, ctx: 8192 }, Vec::new(), false, &cancel,
                 |e, p| if e == "ai-status" && p["state"] == "checking" { eprintln!("  (asked: is it all there?)") },
                 |calls: Vec<Value>| {
                     seen.extend(calls.iter().cloned());
@@ -1227,7 +1516,7 @@ mod tests {
             let mut n = 0;
             let t = Instant::now();
             let out = run(port, chat::build(&system, &history, 8192, None), tools::Board::from_xml(&xml),
-                Files { root: tmp.clone(), listed: Vec::new(), search: false }, Vec::new(), think, &cancel,
+                Files { root: tmp.clone(), listed: Vec::new(), search: false, ctx: 8192 }, Vec::new(), think, &cancel,
                 |e, p| if e == "ai-status" { eprintln!("  status {}", p["state"]) },
                 |calls: Vec<Value>| {
                     for c in &calls { eprintln!("  CALL {}", c); }
@@ -1486,7 +1775,7 @@ mod scenarios {
                 let mut k = 0;
                 let t = Instant::now();
                 let out = run(port, chat::build(&system, &history, 8192, None), tools::Board::from_xml(case.board),
-                    Files { root: tmp.clone(), listed: Vec::new(), search: false }, Vec::new(), think, &cancel, |_, _| {},
+                    Files { root: tmp.clone(), listed: Vec::new(), search: false, ctx: 8192 }, Vec::new(), think, &cancel, |_, _| {},
                     |calls: Vec<Value>| {
                         seen.extend(calls.iter().cloned());
                         let res = Value::Array(calls.iter().map(|c| {

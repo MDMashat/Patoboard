@@ -165,9 +165,10 @@ function aiTab() {
   const compact = el('input', { type: 'checkbox', id: 'set-compact' });
   compact.checked = s.ai_autocompact !== false;
   compact.addEventListener('change', () => { s.ai_autocompact = compact.checked; hooks.saveSettings(); });
-  const ctx = el('select', { id: 'set-ctx' }, ...[4096, 8192, 16384, 32768].map((n) =>
+  const ctx = el('select', { id: 'set-ctx' }, ...[8192, 16384, 32768].map((n) =>
     el('option', { value: String(n) }, `${n / 1024}K tokens${n === 8192 ? ' (default)' : ''}`)));
-  ctx.value = String(s.ai_context || 8192);
+  // Drawing needs at least 8K: the tool instructions alone take about 3,600 tokens.
+  ctx.value = String(Math.max(8192, s.ai_context || 8192));
   ctx.addEventListener('change', () => { s.ai_context = Number(ctx.value); hooks.saveSettings(); });
   const speeds = [['normal', t('Normal')], ['fast', t('Fast')], ['instant', t('Instant')]];
   const speed = el('div', { class: 'segmented', role: 'radiogroup', 'aria-label': t('Edit speed') }, ...speeds.map(([v, label]) =>

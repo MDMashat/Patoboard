@@ -270,6 +270,11 @@ pub async fn stream_with(
             .ok()
             .and_then(|v| v["error"]["message"].as_str().map(String::from))
             .unwrap_or(text);
+        if msg.contains("exceeds the available context size") {
+            return Err("This needs more of the model’s memory than it has. Raise Memory in Settings → AI model, \
+                        or start a new topic."
+                .into());
+        }
         return Err(format!("The AI engine refused ({status}): {msg}"));
     }
 

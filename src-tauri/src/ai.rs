@@ -341,7 +341,7 @@ fn gather(state: &AppState, project: &str, session: &str, board: &str) -> CmdRes
         web: inner.store.settings.ai_web,
         autocompact: inner.store.settings.ai_autocompact,
         language: inner.store.settings.language.clone(),
-        ctx: inner.store.settings.ai_context.clamp(2048, 131072),
+        ctx: inner.store.settings.ai_context.clamp(8192, 131072),
     })
 }
 
@@ -543,8 +543,10 @@ async fn answer(
         // An edit of what is on the board ("add Get bonus after Get coffee") needs no facts from
         // the web: pages looked up for it only got cited for nothing.
         let edits_board = tools::wants_change(&question_text) && edits_existing_shapes(&question_text, &ask.board_xml);
+        // "Explain the steps of the chart on the board": the answer is on the board, not on the web.
+        let about_board = about_the_board(&question_text) && !tools::wants_change(&question_text) && !board_summary.trim().is_empty();
         let wanted = crate::websearch::asks_to_search(&question_text)
-            || !edits_board && agent::needs_real_facts(port, &one, cancel).await;
+            || !edits_board && !about_board && agent::needs_real_facts(port, &one, cancel).await;
         if wanted && !cancel.load(Ordering::Relaxed) {
             let shown = |site: &str, q: &str| {
                 let _ = app.emit("ai-status", json!({"request": request, "state": "web", "detail": q, "site": site, "model": model.name}));
@@ -564,6 +566,32 @@ async fn answer(
     // Web pages are numbered across the whole conversation (as the Assets tab lists them),
     // so [2] means the same page in every answer.
     let refs = references(&ask.session, &sources);
+    // The sources must fit in what is left of the model's memory: with a small memory they are
+    // cut shorter, and the last ones dropped if even that isn't enough.
+    if !web.is_empty() {
+        let base = chat::system_prompt(&chat::Context {
+            project: &ask.project_name,
+            board_title: &ask.board_title,
+            board_summary: &board_summary,
+            instructions: &ask.instructions,
+            today: "",
+            language: &ask.language,
+            mentioned: &mentioned,
+            file_list: &file_list,
+            passages: &passages,
+            web: &[],
+            web_numbers: &[],
+            memory: &memory,
+        });
+        let tools_json = tools::definitions(ask.search, true).to_string();
+        let fixed = chat::estimate_tokens(&base) + chat::estimate_tokens(&tools_json) + chat::estimate_tokens(&question_text);
+        let before: Vec<String> = web.iter().map(|w| w.1.clone()).collect();
+        fit_sources(&mut web, ask.ctx as usize, fixed);
+        // A source left out was not used: it isn't cited or listed either.
+        let dropped: Vec<String> = before.into_iter().filter(|u| !web.iter().any(|w| &w.1 == u)).collect();
+        sources.retain(|s| !dropped.contains(s));
+        cites.retain(|c| !dropped.contains(&c.url));
+    }
     let web_numbers: Vec<usize> = web.iter().map(|(_, url, _)| refs.iter().position(|r| r == url).map_or(0, |i| i + 1)).collect();
     let mut system = chat::system_prompt(&chat::Context {
         project: &ask.project_name,
@@ -672,7 +700,7 @@ async fn answer(
         port,
         messages,
         board,
-        agent::Files { root: ask.root.clone(), listed, search: ask.search },
+        agent::Files { root: ask.root.clone(), listed, search: ask.search, ctx: ask.ctx as usize },
         sources,
         ask.thinking,
         cancel,
@@ -713,6 +741,18 @@ async fn answer(
         }
     }
     Ok(out)
+}
+
+/// Whether a question is about what is on the board ("explain the chart on the board",
+/// "اشرح خطوات المخطط على اللوحة"), so its answer comes from the board.
+fn about_the_board(question: &str) -> bool {
+    let q = question.to_lowercase();
+    [
+        "on the board", "this board", "the board", "this chart", "this flowchart", "this diagram", "the flowchart", "the diagram",
+        "this flow", "these steps", "على اللوحة", "في اللوحة", "هذه اللوحة", "اللوحة", "المخطط", "هذا المخطط", "هذه الخطوات",
+    ]
+    .iter()
+    .any(|w| q.contains(w))
 }
 
 /// Whether the request names a shape already on the board (it changes or extends the board).
@@ -978,7 +1018,7 @@ pub async fn summarize_session(
         let Some(model) = ai.models.lock().unwrap().default_model().cloned() else { return Ok(None) };
         let Some(server) = ai.engine_info() else { return Ok(None) };
         let log = ai.app_dir.join("logs/engine.log");
-        let ctx = state.inner.lock().unwrap().store.settings.ai_context.clamp(2048, 131072);
+        let ctx = state.inner.lock().unwrap().store.settings.ai_context.clamp(8192, 131072);
         engine.ensure(&server.path, &model.path, ctx, &log).await?
     };
     let mut transcript = String::new();
@@ -1013,6 +1053,28 @@ pub async fn summarize_session(
         .and_then(|p| p.set_summary(&session, summary, v["title"].as_str()))
         .map(Some)
         .map_err(|e| e.to_string())
+}
+
+/// Cuts the sources' texts so the prompt fits in `ctx` tokens next to `fixed` tokens of
+/// instructions, board, tools and question, with room for the answer. Sources too short to be
+/// useful are dropped from the end (the first ones are the best).
+fn fit_sources(web: &mut Vec<(String, String, String)>, ctx: usize, fixed: usize) {
+    const MIN_CHARS: usize = 500;
+    let room_for_answer = (ctx / 4).clamp(512, 1536);
+    // A margin for the chat template, notes added later and the estimate's error.
+    let budget = ctx.saturating_sub(fixed + room_for_answer + 400);
+    while !web.is_empty() {
+        let per = budget.saturating_sub(40 * web.len()) * 3 / web.len();
+        if per >= MIN_CHARS || web.len() == 1 {
+            for (_, _, text) in web.iter_mut() {
+                if text.chars().count() > per {
+                    *text = index::cut(text, per.max(200));
+                }
+            }
+            return;
+        }
+        web.pop();
+    }
 }
 
 /// The texts that made up a prompt, to tell what its tokens were spent on.
@@ -1104,13 +1166,26 @@ async fn compact_if_full(
     if live.len() < keep + 2 {
         return Ok(None);
     }
-    let last_prompt = s.messages.iter().rev().find_map(|m| m.usage.as_ref()).map(|u| u.prompt).unwrap_or(0);
-    let est: u64 = live.iter().map(|m| chat::estimate_tokens(&m.text) as u64).sum::<u64>() + 1500;
-    let question = live.last().map(|m| chat::estimate_tokens(&m.text) as u64).unwrap_or(0);
-    let used = last_prompt.max(est) + question;
+    // What the conversation takes, next to what every answer needs anyway (instructions, the
+    // board, sources: measured on the last answer). A big drawing or many sources in one answer
+    // don't count: they are not sent again.
+    let conversation: u64 = live.iter().map(|m| chat::estimate_tokens(&m.text) as u64).sum();
+    let fixed = s
+        .messages
+        .iter()
+        .rev()
+        .find_map(|m| m.usage.as_ref())
+        .map(|u| {
+            u.parts
+                .iter()
+                .filter(|p| !["Conversation", "Question", "Board edits and tool results", "Summary of earlier messages"].contains(&p.name.as_str()))
+                .map(|p| p.tokens)
+                .sum::<u64>()
+        })
+        .unwrap_or(3500);
     let ctx = ask.ctx as u64;
-    let room = (ctx / 4).clamp(512, 4096);
-    if used + room < ctx * 3 / 4 {
+    let room = (ctx / 4).clamp(512, 2048);
+    if !needs_compact(conversation, fixed, room, ctx) {
         return Ok(None);
     }
     let _ = app.emit("ai-status", json!({"request": request, "state": "compacting", "model": model.name}));
@@ -1151,6 +1226,12 @@ async fn compact_if_full(
         return Ok(None);
     }
     Project::open(&ask.root).and_then(|p| p.set_compact(&s.id, upto, text)).map(Some).map_err(|e| e.to_string())
+}
+
+/// Compact when the conversation would leave less than a tenth of the memory spare: before the
+/// oldest messages start being left out.
+fn needs_compact(conversation: u64, fixed: u64, room: u64, ctx: u64) -> bool {
+    conversation + fixed + room > ctx * 9 / 10
 }
 
 /// The first JSON object in a model's reply (models like to wrap it in ```json fences).
@@ -1275,7 +1356,7 @@ pub async fn speaker_notes(ai: tauri::State<'_, Ai>, state: tauri::State<'_, App
     let server = ai.engine_info().ok_or("NO_ENGINE")?;
     let (ctx, language) = {
         let inner = state.inner.lock().unwrap();
-        (inner.store.settings.ai_context.clamp(2048, 131072), inner.store.settings.language.clone())
+        (inner.store.settings.ai_context.clamp(8192, 131072), inner.store.settings.language.clone())
     };
     let port = {
         let mut engine = ai.engine.lock().await;
@@ -1303,6 +1384,37 @@ pub async fn speaker_notes(ai: tauri::State<'_, Ai>, state: tauri::State<'_, App
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn board_questions_are_answered_from_the_board() {
+        assert!(super::about_the_board("اشرح لي بالتفصيل خطوات المخطط على اللوحة"));
+        assert!(super::about_the_board("What is missing in this flowchart?"));
+        assert!(!super::about_the_board("How does Bitcoin mining work?"));
+    }
+
+    #[test]
+    fn compacts_only_when_the_conversation_is_long() {
+        // 8K memory, 3,600 tokens of instructions and board, 2,048 kept for the answer.
+        assert!(!super::needs_compact(600, 3600, 2048, 8192));
+        assert!(super::needs_compact(2000, 3600, 2048, 8192));
+        assert!(!super::needs_compact(2000, 3600, 2048, 16384));
+    }
+
+    #[test]
+    fn sources_fit_a_small_memory() {
+        let page = |n: usize| (format!("P{n}"), format!("https://x/{n}"), "word ".repeat(600));
+        // Plenty of room: untouched.
+        let mut web = vec![page(1), page(2), page(3)];
+        super::fit_sources(&mut web, 32768, 2500);
+        assert!(web.iter().all(|w| w.2.len() == 3000));
+        // 4K with 2,300 tokens already used: cut, and the last dropped.
+        let mut web = vec![page(1), page(2), page(3)];
+        super::fit_sources(&mut web, 4096, 2300);
+        let total: usize = web.iter().map(|w| w.2.chars().count()).sum();
+        assert!(web.len() < 3 && !web.is_empty(), "{}", web.len());
+        assert!(total / 3 + 2300 + 1024 + 400 <= 4096, "{total}");
+        assert_eq!(web[0].0, "P1");
+    }
+
     use super::*;
 
     #[test]

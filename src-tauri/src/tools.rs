@@ -87,6 +87,28 @@ pub fn definitions(search: bool, board: bool) -> Value {
     list
 }
 
+/// The code tools, offered when a request is about code or a code file is on the board.
+pub fn code_tools() -> Value {
+    json!([
+        {"type": "function", "function": {
+            "name": "write_code",
+            "description": "Save a Python or JavaScript file in the project and put it on the board. Use it when the user asks for code, a script or an exact calculation. Print the results the user needs. To change a file you wrote, write it again with the same path.",
+            "parameters": {"type": "object", "properties": {
+                "path": {"type": "string", "description": "Where in the project, e.g. scripts/average.py (.py or .js)"},
+                "code": {"type": "string", "description": "The whole file"},
+                "near": {"type": "string", "description": "Id or label of a shape to put it next to"}
+            }, "required": ["path", "code"]}
+        }},
+        {"type": "function", "function": {
+            "name": "run_code",
+            "description": "Run a code file of the project (one you wrote, or one already on the board) and get what it printed. The user approves every run first. Run again instead of rewriting when the file already does what is asked.",
+            "parameters": {"type": "object", "properties": {
+                "path": {"type": "string", "description": "The file, e.g. scripts/average.py"}
+            }, "required": ["path"]}
+        }}
+    ])
+}
+
 pub fn board_tools() -> Value {
     let id = |d: &str| json!({"type": "string", "description": d});
     json!([
@@ -207,6 +229,8 @@ pub struct Item {
     pub target: String,
     /// "sticky note", "circle", "freehand drawing"… (see summary::kind_of); empty for arrows.
     pub kind: String,
+    /// The project file this shape shows, if it is a file on the board.
+    pub file: Option<String>,
 }
 
 /// What is on the board: the shapes and arrows the AI may refer to.
@@ -243,6 +267,7 @@ impl Board {
                 source: cell.attribute("source").unwrap_or("").into(),
                 target: cell.attribute("target").unwrap_or("").into(),
                 kind: if edge { String::new() } else { crate::summary::kind_of(cell.attribute("style").unwrap_or(""), size) },
+                file: wrapper.and_then(|w| w.attribute("patoboard-file")).map(String::from),
             });
         }
         Self { items }
@@ -508,6 +533,16 @@ pub fn check(name: &str, arguments: &str, board: &Board, files: &[crate::index::
     };
     let need = |key: &str| text(&args, key).ok_or_else(|| format!("\"{key}\" is required."));
     let mut out = match name {
+        "write_code" => {
+            let path = crate::code::check_path(&need("path")?)?;
+            let code = crate::code::unescaped(args.get("code").and_then(Value::as_str).unwrap_or(""));
+            crate::code::check_code(&code)?;
+            json!({"op": "write_code", "path": path, "code": code, "near": optional_near(board, &args), "step": format!("Write {path}")})
+        }
+        "run_code" => {
+            let path = crate::code::check_path(&need("path")?)?;
+            json!({"op": "run_code", "path": path, "step": format!("Run {path}")})
+        }
         "add_shape" => {
             let label = need("label")?;
             if board.existing_shape(&label).is_some() {
@@ -814,7 +849,7 @@ mod tests {
         assert_eq!(c["step"], "Add “Resend link” below “Verify email”");
         assert!(c.get("color").is_none());
 
-        b.add(Item { id: "n1".into(), label: "Resend link".into(), edge: false, source: String::new(), target: String::new(), kind: String::new() });
+        b.add(Item { id: "n1".into(), label: "Resend link".into(), edge: false, source: String::new(), target: String::new(), kind: String::new(), file: None });
         let c = check("connect", r#"{"from":"s2","to":"Resend link"}"#, &b, &[]).unwrap();
         assert_eq!((c["from"].as_str(), c["to"].as_str()), (Some("s2"), Some("n1")));
         assert_eq!(c["step"], "Connect “Verify email” → “Resend link”");
@@ -908,8 +943,8 @@ mod flow_tests {
         assert!(!is_question("قم بتحويل شجرة العائلة"));
         assert!(!is_question("the Saudi royal family instead"));
         let mut b = Board::default();
-        b.add(Item { id: "a".into(), label: "Verify e-mail address".into(), edge: false, source: String::new(), target: String::new(), kind: String::new() });
-        b.add(Item { id: "c".into(), label: "إعادة إرسال الرابط".into(), edge: false, source: String::new(), target: String::new(), kind: String::new() });
+        b.add(Item { id: "a".into(), label: "Verify e-mail address".into(), edge: false, source: String::new(), target: String::new(), kind: String::new(), file: None });
+        b.add(Item { id: "c".into(), label: "إعادة إرسال الرابط".into(), edge: false, source: String::new(), target: String::new(), kind: String::new(), file: None });
         assert_eq!(b.resolve("verify email address", false).unwrap().id, "a");
         assert_eq!(b.resolve("اعادة ارسال الرابط", false).unwrap().id, "c");
         assert!(b.resolve("Payment", false).is_err());

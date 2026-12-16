@@ -20,6 +20,7 @@ mod watch;
 mod web;
 mod websearch;
 mod scholar;
+mod code;
 mod wikidata;
 mod mcp;
 
@@ -407,6 +408,20 @@ fn open_url(app: AppHandle, url: String) -> CmdResult<()> {
         return Err("Only web links can be opened".into());
     }
     app.opener().open_url(url, None::<&str>).map_err(err)
+}
+
+/// Saves a code file the AI wrote (never over a file you made).
+#[tauri::command]
+fn write_code_file(state: tauri::State<AppState>, rel: String, code: String) -> CmdResult<String> {
+    let root = state.inner.lock().unwrap().cur()?.project.root().to_path_buf();
+    code::write(&root, &rel, &code)
+}
+
+/// Runs a code file of the project, after you approved it in the chat.
+#[tauri::command]
+async fn run_code_file(state: tauri::State<'_, AppState>, rel: String) -> CmdResult<code::Run> {
+    let root = state.inner.lock().unwrap().cur()?.project.root().to_path_buf();
+    code::run(&root, &rel).await
 }
 
 /// Where Patoboard is published.
@@ -841,6 +856,8 @@ pub fn run() {
             new_topic,
             board_conversation,
             app_version,
+            write_code_file,
+            run_code_file,
             check_update,
             set_ref_removed,
             quit_now,

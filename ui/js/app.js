@@ -1351,12 +1351,16 @@ listen('ai-edits', async (p) => {
   chat.editsArrived(p.request, p.calls);
   $('ai-stop').hidden = false;
   showAiIsland();
-  const results = await board.applyEdits(p.calls, {
+  // Running code needs your approval in the chat; everything else is drawn on the board.
+  const runs = p.calls.filter((c) => c.op === 'run_code');
+  const results = await board.applyEdits(p.calls.filter((c) => c.op !== 'run_code'), {
     speed: state.settings.ai_speed || 'normal',
     onStep: (call, st) => chat.stepState(p.request, call.call, st),
     fileInfo: async (rel) => (await invoke('file_info', { rels: [rel] }).catch(() => []))[0] ?? null,
     newBoard: (title, cellId) => expandShape({ id: cellId, label: title }, title, { ai: true }),
+    writeCode: async (rel, code) => { const saved = await invoke('write_code_file', { rel, code }); refreshFiles(); return saved; },
   });
+  for (const call of runs) results.push(await chat.askToRun(p.request, call));
   await invoke('ai_edits_done', { request: p.request, results }).catch(() => {});
 });
 
