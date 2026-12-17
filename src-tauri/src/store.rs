@@ -42,6 +42,9 @@ pub struct Settings {
     pub ai_web: bool,
     /// Summarise the older part of a long conversation before it fills the model's memory.
     pub ai_autocompact: bool,
+    /// Where the chat panel is: "end" (its usual side: right, or left in Arabic) or "start"
+    /// (the other side, with the projects panel moved across).
+    pub chat_side: String,
     /// The app's language: "en" or "ar" (Arabic, right to left).
     pub language: String,
 }
@@ -61,6 +64,7 @@ impl Default for Settings {
             ai_speed: "normal".into(),
             ai_search: false,
             ai_autocompact: true,
+            chat_side: "end".into(),
             ai_web: false,
             language: "en".into(),
         }

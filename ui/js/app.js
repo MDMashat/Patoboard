@@ -608,6 +608,7 @@ function renderPanels() {
   app.dataset.overlay = narrow ? 'on' : 'off';
   app.dataset.projects = projectsShown() ? 'on' : 'off';
   app.dataset.chat = state.settings.show_chat ? 'on' : 'off';
+  app.dataset.swap = chatSwapped() ? 'on' : 'off';
   const tp = $('toggle-projects'), tc = $('toggle-chat');
   tp.setAttribute('aria-expanded', String(projectsShown()));
   tc.setAttribute('aria-expanded', String(state.settings.show_chat));
@@ -616,10 +617,70 @@ function renderPanels() {
   // The board knows how much of the window the panels cover, to center things in the rest.
   const side = $('projects-panel').offsetWidth + 16, chatW = $('chat-panel').offsetWidth + 16;
   const startW = projectsShown() && !narrow ? side : 8, endW = state.settings.show_chat ? chatW : 8;
-  // In Arabic the projects panel is on the right.
-  const rtl = document.documentElement.dir === 'rtl';
-  board.setInsets({ left: rtl ? endW : startW, right: rtl ? startW : endW });
+  // The projects panel is on the left, unless the layout is mirrored (Arabic, or the chat moved).
+  const flip = mirrored();
+  board.setInsets({ left: flip ? endW : startW, right: flip ? startW : endW });
 }
+
+// ----- the chat panel on either side (drag its grip across, or ⌘K → Move the chat) -----
+/** Whether the chat was moved to the other side (the projects panel then takes its place). */
+const chatSwapped = () => state.settings.chat_side === 'start';
+/** Whether the chat is on the left of the window: Arabic and a moved chat each flip the layout. */
+const mirrored = () => (document.documentElement.dir === 'rtl') !== chatSwapped();
+const chatOnLeft = () => mirrored();
+/** Puts the chat on the left or right of the window. */
+function moveChat(toLeft) {
+  if (toLeft === chatOnLeft()) return;
+  const rtl = document.documentElement.dir === 'rtl';
+  state.settings.chat_side = toLeft !== rtl ? 'start' : 'end';
+  renderPanels();
+  saveSettings();
+  setStatus(toLeft ? t('The chat is on the left') : t('The chat is on the right'));
+}
+function setupChatDock() {
+  const grip = $('chat-grip'), panel = $('chat-panel');
+  let hint = null;
+  grip.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation(); // not a window drag
+    grip.setPointerCapture(e.pointerId);
+    const startX = e.clientX;
+    let moved = false;
+    const move = (ev) => {
+      const dx = ev.clientX - startX;
+      if (!moved && Math.abs(dx) < 6) return;
+      if (!moved) {
+        moved = true;
+        app.classList.add('docking');
+        hint = document.createElement('div');
+        hint.className = 'dock-hint';
+        document.body.append(hint);
+      }
+      panel.style.transform = `translateX(${dx}px)`;
+      // Past the middle of the window, the other side is where it lands.
+      const toLeft = ev.clientX < window.innerWidth / 2;
+      const other = toLeft !== chatOnLeft();
+      hint.classList.toggle('left', toLeft);
+      hint.classList.toggle('on', other);
+      hint.style.width = panel.offsetWidth + 'px';
+    };
+    const up = (ev) => {
+      grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', up);
+      panel.style.transform = '';
+      app.classList.remove('docking');
+      hint?.remove(); hint = null;
+      if (moved && ev.type === 'pointerup') moveChat(ev.clientX < window.innerWidth / 2);
+    };
+    grip.addEventListener('pointermove', move);
+    grip.addEventListener('pointerup', up);
+    grip.addEventListener('pointercancel', up);
+  });
+  grip.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); moveChat(e.key === 'ArrowLeft'); }
+  });
+}
+setupChatDock();
 
 // ----- resizing the side panels (drag the inner edge; double-click for the default) -----
 const WIDTH = { projects: { key: 'side_w', css: '--side-w', min: 180, max: 440 }, chat: { key: 'chat_w', css: '--chat-w', min: 300, max: 720 } };
@@ -647,9 +708,8 @@ function setupResize(which) {
     e.preventDefault();
     handle.setPointerCapture(e.pointerId);
     const r = panel.getBoundingClientRect();
-    const rtl = document.documentElement.dir === 'rtl';
     // Which side of the panel is its outer (window) edge.
-    const fromLeft = (which === 'projects') !== rtl;
+    const fromLeft = (which === 'projects') !== mirrored();
     app.classList.add('resizing'); handle.classList.add('active');
     const move = (ev) => set(fromLeft ? ev.clientX - r.left : r.right - ev.clientX);
     const up = () => {
@@ -665,8 +725,7 @@ function setupResize(which) {
   handle.addEventListener('keydown', (e) => {
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
     e.preventDefault();
-    const rtl = document.documentElement.dir === 'rtl';
-    const grow = (e.key === 'ArrowRight') !== rtl === (which === 'projects');
+    const grow = (e.key === 'ArrowRight') !== mirrored() === (which === 'projects');
     set(panel.offsetWidth + (grow ? 16 : -16));
     done();
   });
@@ -941,6 +1000,7 @@ function paletteItems() {
     item(A, 'Settings', () => settings.open(), '⌘,'),
     item(A, 'AI model', () => settings.open('ai')),
     item(A, 'Open a folder…', chooseFolder),
+    item(A, chatOnLeft() ? 'Move the chat to the right' : 'Move the chat to the left', () => moveChat(!chatOnLeft())),
     item(A, document.documentElement.dataset.theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme', () => {
       state.settings.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; applyTheme(); saveSettings();
     }),

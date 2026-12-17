@@ -949,3 +949,42 @@ input, textarea, [contenteditable="true"], [contenteditable=""],
 .run-code pre, .run-output { margin: 6px 0 0; max-height: 220px; overflow: auto; padding: 8px 10px; border-radius: 8px; background: var(--chip); font: 11.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre; text-align: left; }
 .run-output { margin: 0; background: #1E1E1E; color: #E6E6E6; }
 .run-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* ---- The chat on the other side (data-swap): the two panels trade places ----
+   Sides are logical (start/end), so this works the same in Arabic. */
+.app[data-swap="on"] .projects { inset-inline-start: auto; inset-inline-end: var(--gap); }
+.app[data-swap="on"] .chat { inset-inline-end: auto; inset-inline-start: var(--gap); }
+.app[data-swap="on"] .board-ui { inset-inline: var(--right) var(--left); }
+.app[data-swap="on"] .projects .resize-handle { inset-inline-end: auto; inset-inline-start: -5px; }
+.app[data-swap="on"] .chat .resize-handle { inset-inline-start: auto; inset-inline-end: 0; }
+/* "Show projects" goes to the projects' side, "Show chat" to the chat's. */
+.app[data-swap="on"] .toprow { flex-direction: row-reverse; }
+/* Hidden panels slide out towards their own side. */
+:root[dir="ltr"] .app[data-swap="on"][data-projects="off"] .projects { transform: translateX(calc(100% + 20px)); }
+:root[dir="ltr"] .app[data-swap="on"][data-chat="off"] .chat { transform: translateX(calc(-100% - 20px)); }
+:root[dir="rtl"] .app[data-swap="on"][data-projects="off"] .projects { transform: translateX(calc(-100% - 20px)); }
+:root[dir="rtl"] .app[data-swap="on"][data-chat="off"] .chat { transform: translateX(calc(100% + 20px)); }
+/* Room for the macOS window buttons (top left) follows the panel that is on the left. */
+:root[dir="ltr"] .app[data-swap="on"] .side-top { padding-inline-start: 0; }
+:root[dir="ltr"] .app[data-swap="on"] .chat-head { padding-inline-start: 72px; }
+:root[dir="ltr"] .app[data-swap="on"] .toprow { padding-inline-start: 0; }
+:root[dir="ltr"] .app[data-swap="on"][data-chat="off"] .toprow { padding-inline-start: 72px; }
+:root[dir="rtl"] .app[data-swap="on"] .chat-head { padding-inline-end: 8px; }
+:root[dir="rtl"] .app[data-swap="on"] .side-top { padding-inline-end: 66px; }
+:root[dir="rtl"] .app[data-swap="on"] .toprow { padding-inline-end: 0; }
+:root[dir="rtl"] .app[data-swap="on"][data-projects="off"] .toprow { padding-inline-end: 72px; }
+/* Linux and Windows have a normal title bar: no room needed. */
+:root[data-platform="other"] .app[data-swap="on"] .chat-head { padding-inline: 10px 8px !important; }
+:root[data-platform="other"] .app[data-swap="on"] .side-top { padding-inline: 0 !important; }
+:root[data-platform="other"] .app[data-swap="on"] .toprow { padding-inline: 0 !important; }
+
+/* The grip that moves the chat across, and where it will land while dragging. */
+.chat-grip { width: 22px; height: 28px; flex: none; cursor: grab; color: var(--muted); }
+.chat-grip svg { width: 14px; height: 14px; fill: currentColor; stroke: none; }
+.chat-grip:hover { color: var(--text); }
+.app.docking .chat { transition: none; z-index: 50; box-shadow: 0 30px 70px rgba(0,0,0,.25); cursor: grabbing; opacity: .96; }
+.app.docking, .app.docking * { cursor: grabbing !important; user-select: none; }
+.dock-hint { position: fixed; top: var(--gap, 8px); bottom: var(--gap, 8px); right: 8px; z-index: 45; border-radius: 18px; border: 2px dashed var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent); opacity: 0; transition: opacity .12s; pointer-events: none; }
+.dock-hint.left { right: auto; left: 8px; }
+.dock-hint.on { opacity: 1; }
