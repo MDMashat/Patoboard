@@ -1027,3 +1027,22 @@ input, textarea, [contenteditable="true"], [contenteditable=""],
 .about-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .about-card-top strong { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .about-card .small { line-height: 1.4; }
+
+/* About: the update button stands out; the credits fold away. */
+.about-update { display: inline-flex; align-items: center; gap: 6px; }
+.about-update svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.about-group { gap: 8px; }
+.about-fold { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.about-fold > summary { display: flex; align-items: center; gap: 8px; padding: 11px 14px; cursor: pointer; list-style: none; font-weight: 600; font-size: 13px; user-select: none; }
+.about-fold > summary::-webkit-details-marker { display: none; }
+.about-fold > summary:hover { background: var(--hover); }
+.about-fold-title { flex: 1; }
+.about-fold > summary .count { font-size: 11px; font-weight: 600; color: var(--muted); padding: 1px 7px; border-radius: 999px; background: var(--chip); }
+.about-fold > summary svg { width: 14px; height: 14px; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform .15s; }
+:root[dir="rtl"] .about-fold > summary svg { transform: scaleX(-1); }
+.about-fold[open] > summary svg { transform: rotate(90deg); }
+.about-fold[open] > summary { border-bottom: 1px solid var(--line); }
+.about-fold .set-list { border: 0; border-radius: 0; }
+.about-row { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.about-row:last-child { border-bottom: 0; }
+.about-row strong { font-size: 13px; }

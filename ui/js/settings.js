@@ -407,8 +407,12 @@ function lookTab() {
 // ----- About -----------------------------------------------------------------
 
 const REPO_URL = 'https://github.com/MDMashat/Patoboard';
+const REFRESH = '<path d="M20 11a8 8 0 10-2.3 5.7"></path><path d="M20 4v7h-7"></path>';
+const CHEVRON = '<path d="M9 6l6 6-6 6"></path>';
 const GITHUB = '<path d="M9 19c-4 1.3-4-2-6-2.5M15 21v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 00-1.3-3.2 4.2 4.2 0 00-.1-3.2s-1-.3-3.4 1.3a11.6 11.6 0 00-6.2 0C6.6 2.8 5.6 3.1 5.6 3.1a4.2 4.2 0 00-.1 3.2A4.6 4.6 0 004.2 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"></path>';
 let appVersion = '';
+/** Which About lists are open (kept when the page is drawn again). */
+const openFolds = new Set();
 let update = null; // { state: 'checking' | 'done' | 'error', info, error }
 
 async function checkUpdate() {
@@ -438,9 +442,14 @@ function updateStatus() {
 function aboutTab() {
   if (!appVersion) invoke('app_version').then((v) => { appVersion = v; render(); }).catch(() => {});
   const newer = update?.state === 'done' && update.info.newer;
-  const card = (name, what, license) => el('div', { class: 'about-card' },
-    el('div', { class: 'about-card-top' }, el('strong', {}, name), el('span', { class: 'pill' }, license)),
-    el('div', { class: 'muted small' }, t(what)));
+  const row = (name, what, license) => el('div', { class: 'about-row' },
+    el('div', { class: 'grow' }, el('strong', {}, name), el('div', { class: 'muted small wrap' }, t(what))),
+    el('span', { class: 'pill' }, license));
+  // A list that opens and closes, closed at first: the credits are there, not in the way.
+  const fold = (title, rows) => el('details', { class: 'about-fold', open: openFolds.has(title),
+      ontoggle: (e) => { if (e.target.open) openFolds.add(title); else openFolds.delete(title); } },
+    el('summary', {}, el('span', { class: 'about-fold-title' }, title), el('span', { class: 'count' }, String(rows.length)), icon(CHEVRON)),
+    el('div', { class: 'set-list' }, ...rows));
   return [
     el('section', { class: 'about-hero' },
       // The duck swims (it bobs, flicks its tail and blinks); still with Reduce Motion.
@@ -453,27 +462,26 @@ function aboutTab() {
           icon(GITHUB), t('GitHub')),
         newer
           ? el('button', { class: 'primary small', onclick: () => invoke('open_url', { url: update.info.url }).catch(() => {}) }, t('Download {v}', { v: update.info.latest }))
-          : el('button', { class: 'ghost-btn small', disabled: update?.state === 'checking', onclick: checkUpdate }, t('Check for updates'))),
+          : el('button', { class: 'primary small about-update', disabled: update?.state === 'checking', onclick: checkUpdate }, icon(REFRESH), t('Check for updates'))),
       updateStatus(),
       el('p', { class: 'about-made' }, t('Made by Mouhamad D. Mashat with Claude Code'), ' · ', t('Apache-2.0 licence'))),
     el('section', { class: 'about-group' },
-      el('h3', {}, t('Built with')),
-      el('div', { class: 'about-grid' },
-        card('draw.io', 'The whiteboard editor', 'Apache-2.0'),
-        card('llama.cpp', 'Runs the AI models', 'MIT'),
-        card('Qwen', 'The default AI models', 'Apache-2.0'),
-        card('whisper.cpp', 'Speech to text', 'MIT'),
-        card('Tauri', 'The app framework', 'MIT / Apache-2.0'),
-        card('ELK', 'Lays out the AI’s diagrams', 'EPL-2.0'),
-        card('Material Design Icons', 'The Patoboard duck (by Pictogrammers)', 'Apache-2.0'),
-        card('Atomic Chat', 'Its AI engine and models, when already on your computer', 'Apache-2.0'))),
-    el('section', { class: 'about-group' },
-      el('h3', {}, t('Fact sources')),
-      el('div', { class: 'about-grid' },
-        card('Wikipedia', 'Encyclopedia articles, in English and in the question’s language', 'CC BY-SA'),
-        card('Wikidata', 'Facts about people, places, things and events: dates, numbers and how they are linked', 'CC0'),
-        card('PubMed', 'Medical journal articles (US National Library of Medicine)', 'NCBI'),
-        card('OpenAlex', 'Peer-reviewed journal articles', 'CC0'))),
+      fold(t('Built with'), [
+        row('draw.io', 'The whiteboard editor', 'Apache-2.0'),
+        row('llama.cpp', 'Runs the AI models', 'MIT'),
+        row('Qwen', 'The default AI models', 'Apache-2.0'),
+        row('whisper.cpp', 'Speech to text', 'MIT'),
+        row('Tauri', 'The app framework', 'MIT / Apache-2.0'),
+        row('ELK', 'Lays out the AI’s diagrams', 'EPL-2.0'),
+        row('Material Design Icons', 'The Patoboard duck (by Pictogrammers)', 'Apache-2.0'),
+        row('Atomic Chat', 'Its AI engine and models, when already on your computer', 'Apache-2.0'),
+      ]),
+      fold(t('Fact sources'), [
+        row('Wikipedia', 'Encyclopedia articles, in English and in the question’s language', 'CC BY-SA'),
+        row('Wikidata', 'Facts about people, places, things and events: dates, numbers and how they are linked', 'CC0'),
+        row('PubMed', 'Medical journal articles (US National Library of Medicine)', 'NCBI'),
+        row('OpenAlex', 'Peer-reviewed journal articles', 'CC0'),
+      ])),
   ];
 }
 
