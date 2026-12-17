@@ -1,5 +1,7 @@
 // Spanish for Patoboard's window. The English text is the key (see i18n.js).
 export const ES = {
+  "Line width": "Grosor de línea",
+  "Clear": "Borrar",
   "Begins with": "Empieza con",
   "Ends with": "Termina con",
   "Other colour…": "Otro color…",

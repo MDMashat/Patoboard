@@ -1,5 +1,7 @@
 // French for Patoboard's window. The English text is the key (see i18n.js).
 export const FR = {
+  "Line width": "Épaisseur des lignes",
+  "Clear": "Effacer",
   "Begins with": "Commence par",
   "Ends with": "Finit par",
   "Other colour…": "Autre couleur…",

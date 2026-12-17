@@ -55,9 +55,7 @@ pub fn system_prompt(c: &Context) -> String {
          (for email: write the message, the app sends it to its mail server, the server looks up the recipient's server, \
          passes the message on, it is checked for spam, it lands in the inbox, the recipient opens it) — not its history or a list of facts. \
          Steps follow a sensible real order.\n\
-         - Pick each shape's kind by what it is, as in standard diagrams: ellipse for start and end, rounded for a step, \
-         decision for a check, cylinder for a database, document for a document, parallelogram for input/output, \
-         person for a person or role, cloud for the internet or an outside service, circle for a mind map's centre.\n\
+         - Give each shape the kind and each arrow the style that fits its meaning (in \"kind\" and \"style\", never in the label).\n\
          - Change only what was asked: don't recolour, reshape or move shapes the request didn't mention.\n\
          - The board list gives each shape's kind (sticky note, circle, decision diamond, freehand drawing…), colour and size: \
          use them when the user says \"the yellow note\", \"the circles\" or \"the biggest box\".\n\

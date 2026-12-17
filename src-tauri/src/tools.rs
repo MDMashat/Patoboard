@@ -11,8 +11,13 @@ use serde_json::{json, Map, Value};
 pub const KINDS: &[&str] = &[
     "rectangle", "rounded", "ellipse", "circle", "decision", "sticky", "text", "triangle", "hexagon", "cylinder", "cloud", "parallelogram",
     "document", "person",
+    // Flowchart symbols, and shapes for architecture, plans and timelines.
+    "subprocess", "manual_input", "delay", "data_store", "multi_document", "card", "folder", "cube", "callout", "step",
+    "block_arrow", "trapezoid", "star",
 ];
 pub const COLORS: &[&str] = &["yellow", "orange", "red", "pink", "purple", "blue", "green", "gray", "white"];
+/// The kinds of arrow, by meaning.
+pub const ARROWS: &[&str] = &["flow", "dashed", "dotted", "two-way", "line", "inherits", "contains", "one-to-one", "one-to-many", "many-to-many"];
 pub const POSITIONS: &[&str] = &["right", "below", "left", "above"];
 
 /// Tools that run in Rust (reading files) rather than on the board.
@@ -123,7 +128,9 @@ pub fn board_tools() -> Value {
                     "color": {"type": "string", "enum": COLORS}
                 }, "required": ["key", "label"]}},
                 "arrows": {"type": "array", "description": "Arrows between shapes, by key (or id/label of shapes already on the board)", "items": {"type": "object", "properties": {
-                    "from": {"type": "string"}, "to": {"type": "string"}, "label": {"type": "string"}
+                    "from": {"type": "string"}, "to": {"type": "string"}, "label": {"type": "string"},
+                    "style": {"type": "string", "enum": ARROWS},
+                    "color": {"type": "string", "enum": COLORS}
                 }, "required": ["from", "to"]}},
                 "layout": {"type": "string", "enum": ["tree", "down", "right"], "description": "Default: tree"},
                 "near": id("Id or label of an existing shape to place the diagram next to")
@@ -166,8 +173,28 @@ pub fn board_tools() -> Value {
             "parameters": {"type": "object", "properties": {
                 "from": id("Id or label of the shape the arrow starts at"),
                 "to": id("Id or label of the shape the arrow points to"),
-                "label": {"type": "string", "description": "Optional text on the arrow"}
+                "label": {"type": "string", "description": "Optional text on the arrow"},
+                "style": {"type": "string", "enum": ARROWS, "description": "Default: flow"},
+                "color": {"type": "string", "enum": COLORS}
             }, "required": ["from", "to"]}
+        }},
+        {"type": "function", "function": {
+            "name": "style_shapes",
+            "description": "Restyle shapes or arrows when asked for a look (\"make the database red\", \"use Georgia\", \"thicker dashed lines\", \"hand-drawn style\", \"dark boxes with white text\"). Only the values given change. Colours: a colour name or a hex colour like #0A2540.",
+            "parameters": {"type": "object", "properties": {
+                "ids": {"type": "array", "items": {"type": "string"}, "description": "Ids or labels of the shapes and arrows; or [\"all\"], [\"shapes\"] or [\"arrows\"] for the whole board"},
+                "fill": {"type": "string", "description": "Fill colour, or none"},
+                "line": {"type": "string", "description": "Line / border colour, or none"},
+                "text": {"type": "string", "description": "Text colour"},
+                "font": {"type": "string", "description": "Font name, e.g. Inter, Georgia, Helvetica"},
+                "font_size": {"type": "number"},
+                "bold": {"type": "boolean"},
+                "corners": {"type": "string", "enum": ["sharp", "rounded"]},
+                "line_width": {"type": "number"},
+                "line_style": {"type": "string", "enum": ["solid", "dashed", "dotted"]},
+                "shadow": {"type": "boolean"},
+                "hand_drawn": {"type": "boolean"}
+            }, "required": ["ids"]}
         }},
         {"type": "function", "function": {
             "name": "update_label",
@@ -390,6 +417,44 @@ pub fn capitalized(label: &str) -> String {
     }
 }
 
+/// "Mobile app (rectangle)" → ("Mobile app", Some("rectangle")): models sometimes write the
+/// kind into the label.
+pub fn split_kind(label: &str) -> (String, Option<String>) {
+    let t = label.trim();
+    for (open, close) in [('(', ')'), ('[', ']')] {
+        if let (Some(i), true) = (t.rfind(open), t.ends_with(close)) {
+            let inner = t[i + 1..t.len() - 1].trim().to_lowercase().replace([' ', '-'], "_");
+            let inner = inner.trim_end_matches("_shape").to_string();
+            if KINDS.contains(&inner.as_str()) && i > 0 {
+                return (t[..i].trim().to_string(), Some(inner));
+            }
+        }
+    }
+    (t.to_string(), None)
+}
+
+/// An arrow's style read from its label, when the model gave none: "has many" is one-to-many,
+/// "is a" inherits, "publishes events" is dashed…
+pub fn style_from_label(label: &str) -> Option<&'static str> {
+    let l = format!(" {} ", label.to_lowercase().replace(['-', '_'], " "));
+    let any = |w: &[&str]| w.iter().any(|x| l.contains(x));
+    if any(&["many to many", " n:m ", " m:n ", " *:* ", " n:n "]) {
+        Some("many-to-many")
+    } else if any(&["one to many", "has many", " 1:n ", " 1:* ", " 1..* ", " 1 n ", "many ", " 0..* "]) {
+        Some("one-to-many")
+    } else if any(&["one to one", " 1:1 ", "has one "]) {
+        Some("one-to-one")
+    } else if any(&[" is a ", " is an ", "inherits", "extends", "kind of", "type of", "subclass"]) {
+        Some("inherits")
+    } else if any(&[" has a ", " has an ", "contains", "composed of", "part of", "consists of", " has "]) {
+        Some("contains")
+    } else if any(&["publish", "subscribe", " event", "async", "notif"]) {
+        Some("dashed")
+    } else {
+        None
+    }
+}
+
 pub fn kind_for(label: &str, asked: Option<&str>) -> &'static str {
     let l = label.trim().to_lowercase();
     let words: Vec<&str> = l.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
@@ -398,8 +463,16 @@ pub fn kind_for(label: &str, asked: Option<&str>) -> &'static str {
     if has(&["start", "begin", "end", "finish", "stop", "complete", "done"]) && words.len() <= 3 || has_ar(&["البداية", "بداية", "ابدأ", "النهاية", "نهاية", "انتهاء"]) {
         return "ellipse";
     }
-    if has(&["database", "db", "datastore", "storage"]) || l.contains("data store") || has_ar(&["قاعدة بيانات", "قاعدة البيانات", "تخزين"]) {
+    if has(&["database", "db"]) || has_ar(&["قاعدة بيانات", "قاعدة البيانات"]) {
         return "cylinder";
+    }
+    // Queues, caches and file stores: stored data, not a database.
+    if has(&["queue", "cache", "bucket", "kafka", "redis", "rabbitmq", "sqs", "storage", "datastore"]) || l.contains("data store") || has_ar(&["طابور", "تخزين"]) {
+        return if asked == Some("cylinder") { "cylinder" } else { "data_store" };
+    }
+    // A cloud is something outside; the app's own gateway or service is a box.
+    if asked == Some("cloud") && has(&["gateway", "service", "server", "app", "api", "backend", "frontend"]) {
+        return "rectangle";
     }
     // A person shape is for a person or role ("Customer", "Store manager"), not a step that
     // mentions one ("Customer walks in"): at most two words, and no verb after the role.
@@ -410,11 +483,15 @@ pub fn kind_for(label: &str, asked: Option<&str>) -> &'static str {
     let role_last = words.last().is_some_and(|w| roles.contains(w));
     let qualified = words.len() == 1 || (words.len() == 2 && qualifiers.contains(&words[0]));
     if role_last && qualified
-        || has_ar(&["المستخدم", "مستخدم", "العميل", "عميل", "الزبون", "موظف"]) && l.split_whitespace().count() <= 2 {
+        || has_ar(&["المستخدم", "مستخدم", "العميل", "عميل", "الزبون", "موظف", "المريض", "مريض", "الطبيب", "طبيب", "الممرض", "الطالب", "المعلم", "المدير"]) && l.split_whitespace().count() <= 2 {
         return "person";
     }
-    if has(&["document", "report", "invoice", "receipt", "contract", "form"]) && words.len() <= 4 || has_ar(&["تقرير", "مستند", "فاتورة", "عقد"]) {
-        return "document";
+    let papers = ["document", "documents", "report", "reports", "invoice", "invoices", "receipt", "receipts", "contract", "contracts",
+        "form", "forms", "slip", "slips", "letter", "letters"];
+    if has(&papers) && words.len() <= 6 || has_ar(&["تقرير", "مستند", "فاتورة", "عقد"]) {
+        // Several papers ("invoice and packing slips", "reports") are a stack of documents.
+        let several = words.iter().filter(|w| papers.contains(w)).count() > 1 || words.iter().any(|w| papers.contains(w) && w.ends_with('s'));
+        return if several || asked == Some("multi_document") { "multi_document" } else { "document" };
     }
     if has(&["internet", "cloud"]) && words.len() <= 3 || has_ar(&["الإنترنت", "السحابة"]) {
         return "cloud";
@@ -422,13 +499,10 @@ pub fn kind_for(label: &str, asked: Option<&str>) -> &'static str {
     if l.ends_with('?') || l.ends_with('؟') {
         return "decision";
     }
+    // The model's own choice counts, except the kinds small models put on anything (a person
+    // for "Browser", a document for "Generate wallet"): those need the label to agree, above.
     match asked {
-        Some(k @ ("decision" | "circle" | "sticky" | "text")) => match k {
-            "decision" => "decision",
-            "circle" => "circle",
-            "sticky" => "sticky",
-            _ => "text",
-        },
+        Some(k) if !["person", "document", "multi_document"].contains(&k) => KINDS.iter().find(|x| **x == k).copied().unwrap_or("rounded"),
         _ => "rounded",
     }
 }
@@ -475,6 +549,13 @@ fn people_as_boxes(nodes: &mut [Value]) -> bool {
 /// has many branches, and their leaves are ideas, not ends.
 fn mark_start_and_end(nodes: &mut [Value], arrows: &[Value], fresh: bool) {
     if !fresh || nodes.len() < 3 || arrows.is_empty() {
+        return;
+    }
+    // Only a process has a start and an end: not a timeline, an architecture, a database
+    // design or a class diagram (special shapes or arrow styles say it is one of those).
+    let special = ["step", "card", "cube", "data_store", "cylinder", "cloud", "block_arrow"];
+    if nodes.iter().any(|n| n["kind"].as_str().is_some_and(|k| special.contains(&k)))
+        || arrows.iter().any(|a| a["style"].as_str().is_some_and(|s| s != "flow")) {
         return;
     }
     let key = |v: &Value| v["key"].as_str().map(String::from);
@@ -524,6 +605,47 @@ fn pick(args: &Map<String, Value>, key: &str, allowed: &[&str], default: Option<
     }
 }
 
+/// A colour: a name from COLORS, "none" when allowed, or a hex colour.
+fn colour(args: &Map<String, Value>, key: &str, none_ok: bool) -> Result<Option<String>, String> {
+    let Some(v) = text(args, key) else { return Ok(None) };
+    let v = v.trim().to_lowercase();
+    let hex = v.starts_with('#') && matches!(v.len(), 4 | 7) && v[1..].chars().all(|c| c.is_ascii_hexdigit());
+    if COLORS.contains(&v.as_str()) || hex || (none_ok && v == "none") {
+        Ok(Some(if hex { v.to_uppercase() } else { v }))
+    } else {
+        Err(format!("\"{key}\" must be a colour name ({}), or a hex colour like #0A2540.", COLORS.join(", ")))
+    }
+}
+
+/// A number within limits, if given.
+fn number(args: &Map<String, Value>, key: &str, min: f64, max: f64) -> Result<Option<f64>, String> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => {
+            let n = v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().trim_end_matches("px").trim().parse().ok()));
+            match n {
+                Some(n) if (min..=max).contains(&n) => Ok(Some(n)),
+                _ => Err(format!("\"{key}\" must be a number from {min} to {max}.")),
+            }
+        }
+    }
+}
+
+/// A font name: letters, digits, spaces and dashes only.
+fn font(args: &Map<String, Value>) -> Result<Option<String>, String> {
+    match text(args, "font") {
+        None => Ok(None),
+        Some(f) => {
+            let f = f.split(',').next().unwrap_or("").trim().trim_matches(|c| c == '"' || c == '\'').to_string();
+            if f.is_empty() || f.len() > 40 || !f.chars().all(|c| c.is_alphanumeric() || c == ' ' || c == '-') {
+                Err("\"font\" must be a font name, e.g. Inter or Georgia.".into())
+            } else {
+                Ok(Some(f))
+            }
+        }
+    }
+}
+
 /// A checked call, ready for the board: `{op, …, ids resolved}` plus a readable `step`.
 pub fn check(name: &str, arguments: &str, board: &Board, files: &[crate::index::Listed]) -> Result<Value, String> {
     let args: Map<String, Value> = if arguments.trim().is_empty() {
@@ -566,7 +688,7 @@ pub fn check(name: &str, arguments: &str, board: &Board, files: &[crate::index::
                 "kind": pick(&args, "kind", KINDS, Some("rounded"))?,
                 "near": near,
                 "position": pick(&args, "position", POSITIONS, Some("right"))?,
-                "color": pick(&args, "color", COLORS, None)?,
+                "color": colour(&args, "color", false)?,
                 "step": step,
             })
         }
@@ -580,6 +702,7 @@ pub fn check(name: &str, arguments: &str, board: &Board, files: &[crate::index::
                 return Err(format!("{} and {} are already connected; don't add the same arrow again.", board.name(&from), board.name(&to)));
             }
             json!({"op": "connect", "from": from, "to": to, "label": text(&args, "label"),
+                   "style": pick(&args, "style", ARROWS, None)?, "color": colour(&args, "color", false)?,
                    "step": format!("Connect {} → {}", board.name(&from), board.name(&to))})
         }
         "update_label" => {
@@ -601,7 +724,7 @@ pub fn check(name: &str, arguments: &str, board: &Board, files: &[crate::index::
                 return Err(format!("\"{label}\" is already on the board."));
             }
             json!({"op": "insert_step", "after": after, "label": label,
-                   "kind": pick(&args, "kind", KINDS, Some("rounded"))?, "color": pick(&args, "color", COLORS, None)?,
+                   "kind": pick(&args, "kind", KINDS, Some("rounded"))?, "color": colour(&args, "color", false)?,
                    "step": format!("Insert “{label}” after {}", board.name(&after))})
         }
         "set_kind" => {
@@ -618,9 +741,51 @@ pub fn check(name: &str, arguments: &str, board: &Board, files: &[crate::index::
             json!({"op": "set_kind", "id": item.id, "kind": kind,
                    "step": format!("Make {} a {shown}", board.name(&item.id))})
         }
+        "style_shapes" => {
+            let refs: Vec<String> = match args.get("ids") {
+                Some(Value::Array(a)) => a.iter().filter_map(|v| v.as_str().map(String::from)).collect(),
+                Some(Value::String(s)) => vec![s.clone()],
+                _ => return Err("\"ids\" must list the shapes or arrows, or be [\"all\"].".into()),
+            };
+            if refs.is_empty() {
+                return Err("\"ids\" is empty.".into());
+            }
+            let scope = refs.iter().find_map(|r| match r.trim().to_lowercase().as_str() {
+                "all" | "everything" | "board" => Some("all"),
+                "shapes" => Some("shapes"),
+                "arrows" | "lines" => Some("arrows"),
+                _ => None,
+            });
+            let mut ids = Vec::new();
+            if scope.is_none() {
+                for r in &refs {
+                    let item = board.resolve(r, true)?;
+                    if !ids.contains(&item.id) {
+                        ids.push(item.id.clone());
+                    }
+                }
+            }
+            let line_style = pick(&args, "line_style", &["solid", "dashed", "dotted"], None)?;
+            let corners = pick(&args, "corners", &["sharp", "rounded"], None)?;
+            let style = json!({
+                "fill": colour(&args, "fill", true)?, "line": colour(&args, "line", true)?, "text": colour(&args, "text", false)?,
+                "font": font(&args)?, "font_size": number(&args, "font_size", 6.0, 96.0)?, "bold": args.get("bold").and_then(Value::as_bool),
+                "corners": corners, "line_width": number(&args, "line_width", 0.0, 12.0)?, "line_style": line_style,
+                "shadow": args.get("shadow").and_then(Value::as_bool), "hand_drawn": args.get("hand_drawn").and_then(Value::as_bool),
+            });
+            if style.as_object().is_some_and(|o| o.values().all(Value::is_null)) {
+                return Err("Say what to change: fill, line, text, font, font_size, bold, corners, line_width, line_style, shadow or hand_drawn.".into());
+            }
+            let what = match scope {
+                Some("all") => "the whole board".to_string(),
+                Some(s) => format!("all {s}"),
+                None => ids.iter().map(|i| board.name(i)).collect::<Vec<_>>().join(", "),
+            };
+            json!({"op": "style_shapes", "ids": ids, "scope": scope, "style": style, "step": format!("Restyle {what}")})
+        }
         "set_color" => {
             let item = board.resolve(&need("id")?, false)?;
-            let color = pick(&args, "color", COLORS, None)?.ok_or("\"color\" is required.")?;
+            let color = colour(&args, "color", false)?.ok_or("\"color\" is required.")?;
             json!({"op": "set_color", "id": item.id, "color": color,
                    "step": format!("Colour {} {color}", board.name(&item.id))})
         }
@@ -643,9 +808,9 @@ pub fn check(name: &str, arguments: &str, board: &Board, files: &[crate::index::
             let mut out_nodes = Vec::new();
             let mut reused: Vec<(String, String)> = Vec::new();
             for (i, n) in nodes.iter().enumerate() {
-                let mut label = n["label"].as_str().or(n.as_str()).unwrap_or("").trim().to_string();
+                let (mut label, in_label) = split_kind(n["label"].as_str().or(n.as_str()).unwrap_or(""));
                 // "Decision: Password wrong?" → a decision labelled "Password wrong?".
-                let mut asked_kind = n["kind"].as_str().map(|k| k.to_lowercase());
+                let mut asked_kind = n["kind"].as_str().map(|k| k.to_lowercase()).or(in_label);
                 for p in ["decision:", "check:", "قرار:"] {
                     if label.to_lowercase().starts_with(p) {
                         label = label[p.len()..].trim().to_string();
@@ -665,7 +830,7 @@ pub fn check(name: &str, arguments: &str, board: &Board, files: &[crate::index::
                 }
                 let asked = asked_kind.filter(|k| KINDS.contains(&k.as_str()));
                 let kind = kind_for(&label, asked.as_deref()).to_string();
-                let color = n["color"].as_str().map(|c| c.to_lowercase()).filter(|c| COLORS.contains(&c.as_str()));
+                let color = n.as_object().and_then(|o| colour(o, "color", false).ok().flatten());
                 keys.push(key.clone());
                 // A shape already on the board with this label is reused, not drawn again:
                 // small models often redraw the whole diagram to add one part.
@@ -728,13 +893,24 @@ pub fn check(name: &str, arguments: &str, board: &Board, files: &[crate::index::
                 if !from_decision && names.iter().any(|k| !k.is_empty() && repeats(k)) {
                     label.clear();
                 }
-                let arrow = json!({"from": f, "to": t, "label": label});
+                let style = a["style"].as_str().map(|v| v.to_lowercase()).filter(|v| ARROWS.contains(&v.as_str()) && v != "flow")
+                    .or_else(|| style_from_label(&label).map(String::from));
+                let color = a.as_object().and_then(|o| colour(o, "color", false).ok().flatten());
+                let arrow = json!({"from": f, "to": t, "label": label, "style": style, "color": color});
                 if !arrows.iter().any(|x: &Value| x["from"] == arrow["from"] && x["to"] == arrow["to"]) {
                     arrows.push(arrow);
                 }
             }
             if out_nodes.is_empty() && arrows.is_empty() {
                 return Err("All of these shapes and arrows are already on the board. Add only what is new, connected to the shapes there.".into());
+            }
+            // A database design: its tables are cards, not database cylinders.
+            if arrows.iter().any(|a| a["style"].as_str().is_some_and(|s| s.starts_with("one-to") || s == "many-to-many")) {
+                for n in out_nodes.iter_mut() {
+                    if n["kind"] == "cylinder" {
+                        n["kind"] = json!("card");
+                    }
+                }
             }
             // An org chart is not a process: no start and end ovals.
             let org_chart = people_as_boxes(&mut out_nodes);
@@ -854,7 +1030,7 @@ mod tests {
         assert_eq!((c["from"].as_str(), c["to"].as_str()), (Some("s2"), Some("n1")));
         assert_eq!(c["step"], "Connect “Verify email” → “Resend link”");
 
-        assert!(check("add_shape", r#"{"label":"x","kind":"star"}"#, &b, &[]).unwrap_err().contains("kind"));
+        assert!(check("add_shape", r#"{"label":"x","kind":"spiral"}"#, &b, &[]).unwrap_err().contains("kind"));
         assert!(check("connect", r#"{"from":"s1","to":"s1"}"#, &b, &[]).is_err());
         assert!(check("connect", r#"{"from":"s1"}"#, &b, &[]).unwrap_err().contains("\"to\""));
         assert!(check("delete", r#"{"id":"Nope"}"#, &b, &[]).unwrap_err().contains("no shape"));
@@ -900,8 +1076,8 @@ mod flow_tests {
             assert!(c["near"].is_null(), "{near}");
         }
         assert!(check("add_flowchart", r#"{"steps":["a","b"],"source":"none"}"#, &b, &files).unwrap()["source"].is_null());
-        assert_eq!(definitions(false, true).as_array().unwrap().len(), 12);
-        assert_eq!(definitions(true, true).as_array().unwrap().len(), 13);
+        assert_eq!(definitions(false, true).as_array().unwrap().len(), 13);
+        assert_eq!(definitions(true, true).as_array().unwrap().len(), 14);
         let d = check("add_diagram", r#"{"nodes":[{"key":"g","label":"Grandparents"},{"key":"p","label":"Parents"},{"key":"u","label":"Uncle"},{"key":"c","label":"Child"}],
             "arrows":[{"from":"g","to":"p"},{"from":"g","to":"Uncle"},{"from":"p","to":"c"},{"from":"p","to":"c"},{"from":"Sign up","to":"g"}]}"#, &b, &files).unwrap();
         assert_eq!(d["nodes"].as_array().unwrap().len(), 4);
@@ -999,6 +1175,57 @@ mod kind_tests {
         let spokes = vec![json!({"from": {"key": "m"}, "to": {"key": "x"}}), json!({"from": {"key": "m"}, "to": {"key": "y"}}), json!({"from": {"key": "m"}, "to": {"key": "z"}})];
         mark_start_and_end(&mut map, &spokes, true);
         assert!(map.iter().skip(1).all(|n| n["kind"] == "rounded"));
+    }
+
+    #[test]
+    fn new_shapes_arrows_and_styles() {
+        let b = Board::from_xml(r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+            <mxCell id="s1" value="API" style="rounded=1;" vertex="1" parent="1"/>
+            <mxCell id="s2" value="Orders DB" style="shape=cylinder3;" vertex="1" parent="1"/></root></mxGraphModel>"#);
+        // The model's specific kinds are kept; person and document still need the label to agree.
+        assert_eq!(kind_for("Payment service", Some("cube")), "cube");
+        assert_eq!(kind_for("Wait 2 days", Some("delay")), "delay");
+        assert_eq!(kind_for("Generate wallet", Some("document")), "rounded");
+        // Arrow styles and colours, hex included.
+        let c = check("connect", r##"{"from":"API","to":"Orders DB","style":"dashed","color":"#0a2540"}"##, &b, &[]).unwrap();
+        assert_eq!((c["style"].as_str(), c["color"].as_str()), (Some("dashed"), Some("#0A2540")));
+        assert!(check("connect", r#"{"from":"API","to":"Orders DB","style":"wiggly"}"#, &b, &[]).is_err());
+        let d = check("add_diagram", r#"{"nodes":[{"key":"a","label":"Users table"},{"key":"b","label":"Orders table"}],
+            "arrows":[{"from":"a","to":"b","style":"one-to-many"}]}"#, &b, &[]).unwrap();
+        assert_eq!(d["arrows"][0]["style"], "one-to-many");
+        // Restyling: by ids or the whole board, values checked.
+        let s = check("style_shapes", r##"{"ids":["all"],"font":"Inter","line_width":2,"fill":"blue"}"##, &b, &[]).unwrap();
+        assert_eq!((s["scope"].as_str(), s["style"]["font"].as_str(), s["style"]["fill"].as_str()), (Some("all"), Some("Inter"), Some("blue")));
+        let s = check("style_shapes", r#"{"ids":["Orders DB"],"line_style":"dotted"}"#, &b, &[]).unwrap();
+        assert_eq!(s["ids"][0], "s2");
+        assert!(check("style_shapes", r#"{"ids":["all"]}"#, &b, &[]).is_err());
+        assert!(check("style_shapes", r#"{"ids":["all"],"fill":"blurple"}"#, &b, &[]).is_err());
+        assert!(check("style_shapes", r#"{"ids":["all"],"font":"<script>"}"#, &b, &[]).is_err());
+    }
+
+    #[test]
+    fn repairs_small_model_habits() {
+        assert_eq!(split_kind("Mobile App (parallelogram)"), ("Mobile App".to_string(), Some("parallelogram".to_string())));
+        assert_eq!(split_kind("Wait [delay]"), ("Wait".to_string(), Some("delay".to_string())));
+        assert_eq!(split_kind("Revenue (2027)"), ("Revenue (2027)".to_string(), None));
+        assert_eq!(style_from_label("has many"), Some("one-to-many"));
+        assert_eq!(style_from_label("1:N"), Some("one-to-many"));
+        assert_eq!(style_from_label("many-to-many"), Some("many-to-many"));
+        assert_eq!(style_from_label("is a"), Some("inherits"));
+        assert_eq!(style_from_label("publishes events"), Some("dashed"));
+        assert_eq!(style_from_label("sends order"), None);
+        assert_eq!(kind_for("Message Queue", Some("cloud")), "data_store");
+        assert_eq!(kind_for("API Gateway", Some("cloud")), "rectangle");
+        assert_eq!(kind_for("Stripe", Some("cloud")), "cloud");
+        assert_eq!(kind_for("Print invoice and packing slips", Some("rounded")), "multi_document");
+        assert_eq!(kind_for("Send invoice", None), "document");
+        assert_eq!(kind_for("المريض", Some("rounded")), "person");
+        let b = Board::default();
+        let d = check("add_diagram", r#"{"nodes":[{"key":"m","label":"Members","kind":"cylinder"},{"key":"l","label":"Loans (cylinder)"}],
+            "arrows":[{"from":"m","to":"l","label":"has many"}]}"#, &b, &[]).unwrap();
+        assert_eq!(d["nodes"][1]["label"], "Loans");
+        assert_eq!((d["nodes"][0]["kind"].as_str(), d["nodes"][1]["kind"].as_str()), (Some("card"), Some("card")));
+        assert_eq!(d["arrows"][0]["style"], "one-to-many");
     }
 
     #[test]

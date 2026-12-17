@@ -1016,12 +1016,93 @@ const KIND = {
   parallelogram: { w: 150, h: 60, style: 'shape=parallelogram;perimeter=parallelogramPerimeter;whiteSpace=wrap;html=1;size=0.15;' },
   document: { w: 140, h: 80, style: 'shape=document;whiteSpace=wrap;html=1;boundedLbl=1;size=0.2;' },
   person: { w: 40, h: 70, style: 'shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;html=1;outlineConnect=0;' },
+  subprocess: { w: 160, h: 60, style: 'shape=process;whiteSpace=wrap;html=1;backgroundOutline=1;size=0.08;' },
+  manual_input: { w: 150, h: 64, style: 'shape=manualInput;whiteSpace=wrap;html=1;size=14;boundedLbl=1;' },
+  delay: { w: 140, h: 60, style: 'shape=delay;whiteSpace=wrap;html=1;' },
+  data_store: { w: 150, h: 60, style: 'shape=dataStorage;whiteSpace=wrap;html=1;fixedSize=1;size=12;' },
+  multi_document: { w: 150, h: 84, style: 'shape=mxgraph.flowchart.multi-document;whiteSpace=wrap;html=1;boundedLbl=1;' },
+  card: { w: 140, h: 80, style: 'shape=card;whiteSpace=wrap;html=1;size=16;boundedLbl=1;' },
+  folder: { w: 140, h: 84, style: 'shape=folder;whiteSpace=wrap;html=1;tabWidth=44;tabHeight=14;tabPosition=left;spacingTop=10;' },
+  cube: { w: 130, h: 80, style: 'shape=cube;whiteSpace=wrap;html=1;size=12;boundedLbl=1;darkOpacity=0.05;darkOpacity2=0.1;' },
+  callout: { w: 160, h: 90, style: 'shape=callout;whiteSpace=wrap;html=1;perimeter=calloutPerimeter;size=18;position=0.25;base=18;spacingBottom=16;rounded=1;arcSize=10;' },
+  step: { w: 150, h: 60, style: 'shape=step;perimeter=stepPerimeter;whiteSpace=wrap;html=1;fixedSize=1;size=18;' },
+  block_arrow: { w: 150, h: 70, style: 'shape=singleArrow;whiteSpace=wrap;html=1;arrowWidth=0.55;arrowSize=0.28;' },
+  trapezoid: { w: 150, h: 60, style: 'shape=trapezoid;perimeter=trapezoidPerimeter;whiteSpace=wrap;html=1;fixedSize=1;size=18;' },
+  star: { w: 100, h: 96, style: 'shape=mxgraph.basic.star;whiteSpace=wrap;html=1;verticalLabelPosition=bottom;verticalAlign=top;' },
+};
+// Arrows by meaning (the AI's "style"); the editor's names for their ends.
+const ARROW = {
+  flow: '',
+  dashed: 'dashed=1;',
+  dotted: 'dashed=1;dashPattern=1 4;',
+  'two-way': 'startArrow=classic;startFill=1;',
+  line: 'endArrow=none;',
+  inherits: 'endArrow=block;endFill=0;endSize=12;',
+  contains: 'startArrow=diamondThin;startFill=1;startSize=16;endArrow=none;',
+  'one-to-one': 'startArrow=ERmandOne;endArrow=ERmandOne;startFill=0;endFill=0;startSize=10;endSize=10;',
+  'one-to-many': 'startArrow=ERmandOne;endArrow=ERmany;startFill=0;endFill=0;startSize=10;endSize=10;',
+  'many-to-many': 'startArrow=ERmany;endArrow=ERmany;startFill=0;endFill=0;startSize=10;endSize=10;',
 };
 const COLOR = {
   yellow: ['#FFF4C2', '#D6B400'], orange: ['#FFE3C2', '#E0860B'], red: ['#FFD9D6', '#D0393E'],
   pink: ['#FFE0EF', '#D6458A'], purple: ['#EBE3FF', '#7C5CD6'], blue: ['#DDEBFF', '#3B7BD9'],
   green: ['#DDF5E6', '#2F9E6B'], gray: ['#EEEDEA', '#8E8A83'], white: ['#FFFFFF', '#1F1E1C'],
 };
+
+const hexRgb = (h) => { h = h.replace('#', ''); if (h.length === 3) h = [...h].map((c) => c + c).join(''); return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16)); };
+const toHex = (rgb) => '#' + rgb.map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('').toUpperCase();
+const darker = (h, f = 0.72) => toHex(hexRgb(h).map((v) => v * f));
+const light = (h) => { const [r, g, b] = hexRgb(h).map((v) => v / 255); return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.55; };
+
+/** A colour of the AI's (a name or a hex colour) as fill, line and text. */
+function paint(color) {
+  if (!color) return null;
+  const c = String(color).toLowerCase();
+  if (COLOR[c]) return { fill: COLOR[c][0], stroke: COLOR[c][1], font: null };
+  if (/^#[0-9a-f]{3}([0-9a-f]{3})?$/i.test(c)) return hexPaint(c);
+  return null;
+}
+// A strong colour gets white text and a darker edge; a light one, dark text.
+const hexPaint = (hex) => {
+  const isLight = light(hex);
+  return { fill: hex.toUpperCase(), stroke: isLight ? darker(hex, 0.6) : darker(hex), font: isLight ? '#1F1E1C' : '#FFFFFF' };
+};
+const paintStyle = (color) => {
+  const p = paint(color);
+  return p ? `fillColor=${p.fill};strokeColor=${p.stroke};` + (p.font ? `fontColor=${p.font};` : '') : '';
+};
+/** A new shape's style: its kind, then its colour. */
+const shapeStyle = (kind, color) => kind.style + paintStyle(color);
+/** A new arrow's style: its route, its meaning and its colour. */
+function arrowStyle(base, style, color) {
+  let out = base + (ARROW[style] || '');
+  const p = paint(color);
+  if (p) out += `strokeColor=${p.stroke};`;
+  return out;
+}
+
+/** Restyles cells with the AI's style_shapes values (only those given). */
+function restyle(cells, st) {
+  const graph = ui.editor.graph, model = graph.getModel();
+  const set = (k, v, list = cells) => { if (list.length) graph.setCellStyles(k, v, list); };
+  const shapes = cells.filter((c) => c.vertex), arrows = cells.filter((c) => c.edge);
+  model.beginUpdate();
+  try {
+    if (st.fill != null) set('fillColor', st.fill === 'none' ? 'none' : (paint(st.fill)?.fill ?? 'none'), shapes);
+    if (st.line != null) set('strokeColor', st.line === 'none' ? 'none' : (paint(st.line)?.stroke ?? null));
+    if (st.fill != null && st.text == null && st.fill !== 'none') { const p = paint(st.fill); if (p?.font) set('fontColor', p.font, shapes); }
+    if (st.text != null) { const c = String(st.text).toLowerCase(); set('fontColor', c === 'white' ? '#FFFFFF' : (/^#/.test(c) ? paint(c)?.fill : paint(c)?.stroke) || null); }
+    if (st.font) set('fontFamily', st.font);
+    if (st.font_size) set('fontSize', st.font_size);
+    if (st.bold != null) for (const c of cells) { const fs = Number(graph.getCurrentCellStyle(c).fontStyle || 0); graph.setCellStyles('fontStyle', st.bold ? fs | 1 : fs & ~1, [c]); }
+    if (st.corners) set('rounded', st.corners === 'rounded' ? 1 : 0);
+    if (st.line_width != null) set('strokeWidth', st.line_width);
+    if (st.line_style) { set('dashed', st.line_style === 'solid' ? 0 : 1); set('dashPattern', st.line_style === 'dotted' ? '1 4' : null); }
+    if (st.shadow != null) set('shadow', st.shadow ? 1 : 0);
+    if (st.hand_drawn != null) { set('sketch', st.hand_drawn ? 1 : 0); if (st.hand_drawn) { set('curveFitting', 1); set('jiggle', 2); } }
+  } finally { model.endUpdate(); }
+}
+
 const GAP = 70;
 
 let run = null; // { undoStart } while an answer is editing the board
@@ -1154,8 +1235,7 @@ export async function applyEdits(calls, { speed = 'normal', onStep = () => {}, f
           let spot;
           if (near) spot = spotNear(near, call.position, kind.w, kind.h);
           else { const v = visibleArea(); spot = freeSpot(Math.round(v.x + v.width / 2 - kind.w / 2), Math.round(v.y + v.height / 2 - kind.h / 2), kind.w, kind.h); }
-          let style = kind.style;
-          if (call.color && COLOR[call.color]) style += `fillColor=${COLOR[call.color][0]};strokeColor=${COLOR[call.color][1]};`;
+          const style = shapeStyle(kind, call.color);
           if (k) {
             say('moving');
             if (near) graph.scrollCellToVisible(near);
@@ -1196,11 +1276,9 @@ export async function applyEdits(calls, { speed = 'normal', onStep = () => {}, f
               if (across) ng.x += step; else ng.y += step;
               model.setGeometry(c, ng);
             }
-            let style = kind.style;
-            if (call.color && COLOR[call.color]) style += `fillColor=${COLOR[call.color][0]};strokeColor=${COLOR[call.color][1]};`;
-            cell = graph.insertVertex(parent, null, '', x, y, kind.w, kind.h, style);
+            cell = graph.insertVertex(parent, null, '', x, y, kind.w, kind.h, shapeStyle(kind, call.color));
             for (const e of outs) model.setTerminal(e, cell, true);
-            graph.insertEdge(parent, null, '', after, cell, 'edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;');
+            graph.insertEdge(parent, null, '', after, cell, arrowStyle('edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;'));
           } finally { model.endUpdate(); }
           say('typing');
           id = cell.id;
@@ -1221,7 +1299,7 @@ export async function applyEdits(calls, { speed = 'normal', onStep = () => {}, f
             });
             trailLine.style.opacity = '0';
           }
-          const edge = graph.insertEdge(parent, null, call.label || '', a, b, 'edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;');
+          const edge = graph.insertEdge(parent, null, call.label || '', a, b, arrowStyle('edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;', call.style, call.color));
           id = edge.id;
           break;
         }
@@ -1258,9 +1336,14 @@ export async function applyEdits(calls, { speed = 'normal', onStep = () => {}, f
         case 'set_color': {
           const c = get(call.id);
           if (k) { say('colouring'); await glide(() => center(c), 600 * k); await click(); }
-          const [fill, stroke] = COLOR[call.color] || COLOR.gray;
-          graph.setCellStyles('fillColor', fill, [c]);
-          graph.setCellStyles('strokeColor', stroke, [c]);
+          const p = paint(call.color) || paint('gray');
+          model.beginUpdate();
+          try {
+            graph.setCellStyles('fillColor', p.fill, [c]);
+            graph.setCellStyles('strokeColor', p.stroke, [c]);
+            // A strong (hex) colour brings its readable text colour.
+            graph.setCellStyles('fontColor', p.font, [c]);
+          } finally { model.endUpdate(); }
           id = c.id;
           break;
         }
@@ -1327,11 +1410,10 @@ export async function applyEdits(calls, { speed = 'normal', onStep = () => {}, f
                 } catch (e) { if (e instanceof Stopped && made.length) break; throw e; }
               }
               const kind = KIND[n.kind] || KIND.rounded;
-              let style = kind.style;
-              if (n.color && COLOR[n.color]) style += `fillColor=${COLOR[n.color][0]};strokeColor=${COLOR[n.color][1]};`;
+              const style = shapeStyle(kind, n.color);
               // Shapes with their own proportions (a person, a circle, a cylinder) keep them,
               // centred in their place in the layout; the others fill it.
-              const own = ['person', 'circle', 'cylinder'].includes(n.kind);
+              const own = ['person', 'circle', 'cylinder', 'star', 'multi_document', 'folder', 'callout'].includes(n.kind);
               const w = own ? Math.min(W, kind.w) : W, h = own ? Math.min(H + 30, kind.h) : H;
               const cell = graph.insertVertex(parent, null, '', x + (W - w) / 2, y + (H - h) / 2, w, h, style);
               keys[n.key] = cell.id;
@@ -1346,11 +1428,11 @@ export async function applyEdits(calls, { speed = 'normal', onStep = () => {}, f
             const f = endCell(a.from), t = endCell(a.to);
             if (!f || !t) continue;
             const pts = routed.get(a);
-            if (!pts || pts.length < 2) { graph.insertEdge(parent, null, a.label || '', f, t, edgeStyle); continue; }
+            if (!pts || pts.length < 2) { graph.insertEdge(parent, null, a.label || '', f, t, arrowStyle(edgeStyle, a.style, a.color)); continue; }
             // The route the layout found: it leaves and enters where it planned, through its bends.
             const out = sidePoint(pts[0], f.geometry), into = sidePoint(pts.at(-1), t.geometry);
             const style = `edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;exitX=${out.fx};exitY=${out.fy};exitDx=0;exitDy=0;entryX=${into.fx};entryY=${into.fy};entryDx=0;entryDy=0;`;
-            const edge = graph.insertEdge(parent, null, a.label || '', f, t, style);
+            const edge = graph.insertEdge(parent, null, a.label || '', f, t, arrowStyle(style, a.style, a.color));
             const geo = edge.geometry.clone();
             geo.points = pts.slice(1, -1).map((p) => new (frame.contentWindow.mxPoint)(p.x, p.y));
             model.setGeometry(edge, geo);
@@ -1421,6 +1503,15 @@ export async function applyEdits(calls, { speed = 'normal', onStep = () => {}, f
           results.push({ call: call.call, ok: true, id: boardId });
           onStep(call, 'done');
           continue;
+        }
+        case 'style_shapes': {
+          const all = model.getDescendants(parent).filter((c) => (c.vertex || c.edge) && c !== parent);
+          const cells = call.scope === 'all' ? all : call.scope === 'shapes' ? all.filter((c) => c.vertex)
+            : call.scope === 'arrows' ? all.filter((c) => c.edge) : call.ids.map(get);
+          if (k && cells[0]?.vertex) { say('colouring'); await glide(() => center(cells[0]), 600 * k); await click(); }
+          restyle(cells, call.style || {});
+          id = cells[0]?.id ?? null;
+          break;
         }
         case 'delete': {
           const c = get(call.id);

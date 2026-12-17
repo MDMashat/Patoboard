@@ -840,6 +840,8 @@ const AR = {
   "Justify": "ضبط",
   "Begins with": "يبدأ بـ",
   "Ends with": "ينتهي بـ",
+  "Line width": "سماكة الخط",
+  "Clear": "مسح",
   'Switch to English': 'التبديل إلى الإنجليزية',
   'Switch to Spanish': 'التبديل إلى الإسبانية',
   'Switch to French': 'التبديل إلى الفرنسية',

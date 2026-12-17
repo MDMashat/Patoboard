@@ -398,7 +398,9 @@ const COLOR_AR = { yellow: 'بالأصفر', orange: 'بالبرتقالي', red
 /** A step label in the app's language (Rust writes them in English). */
 const KIND_AR_NOUN = { 'freehand drawing': 'الرسم الحر', circle: 'الدائرة', ellipse: 'الشكل البيضاوي', 'decision diamond': 'معيّن القرار', 'sticky note': 'الملاحظة اللاصقة', rectangle: 'المستطيل', 'rounded rectangle': 'المستطيل', triangle: 'المثلث', hexagon: 'السداسي', cylinder: 'الأسطوانة', cloud: 'السحابة', person: 'الشخص', image: 'الصورة', text: 'النص' };
 const KIND_AR = { rectangle: 'مستطيلًا', rounded: 'مستطيلًا مدوّرًا', ellipse: 'شكلًا بيضاويًا', circle: 'دائرة', decision: 'معيّن قرار', sticky: 'ملاحظة لاصقة',
-  text: 'نصًا', triangle: 'مثلثًا', hexagon: 'سداسيًا', cylinder: 'أسطوانة', cloud: 'سحابة', parallelogram: 'متوازي أضلاع', document: 'مستندًا', person: 'شخصًا' };
+  text: 'نصًا', triangle: 'مثلثًا', hexagon: 'سداسيًا', cylinder: 'أسطوانة', cloud: 'سحابة', parallelogram: 'متوازي أضلاع', document: 'مستندًا', person: 'شخصًا',
+  subprocess: 'عملية فرعية', manual_input: 'إدخالًا يدويًا', delay: 'انتظارًا', data_store: 'مخزن بيانات', multi_document: 'عدة مستندات', card: 'بطاقة',
+  folder: 'مجلدًا', cube: 'مكعبًا', callout: 'فقاعة تعليق', step: 'مرحلة', block_arrow: 'سهمًا كبيرًا', trapezoid: 'شبه منحرف', star: 'نجمة' };
 export function stepLabel(step) {
   if (language() !== 'ar') return step;
   const q = (s) => s.replace(/“/g, '«').replace(/”/g, '»').replace(/^a shape$/, 'شكل').replace(/^the (.+)$/, (m, k) => KIND_AR_NOUN[k] ?? m);
@@ -416,6 +418,10 @@ export function stepLabel(step) {
     [/^Draw (\d+) steps from (.+)$/, (m) => `ارسم ${m[1]} خطوات من ${m[2]}`],
     [/^Draw (\d+) connected steps$/, (m) => `ارسم ${m[1]} خطوات متصلة`],
     [/^Open (.+) as its own board$/, (m) => `افتح ${q(m[1])} كلوحة مستقلة`],
+    [/^Restyle the whole board$/, () => 'غيّر نمط اللوحة كلها'],
+    [/^Restyle all shapes$/, () => 'غيّر نمط كل الأشكال'],
+    [/^Restyle all arrows$/, () => 'غيّر نمط كل الأسهم'],
+    [/^Restyle (.+)$/, (m) => `غيّر نمط ${m[1].split(', ').map(q).join('، ')}`],
     [/^Delete the arrow$/, () => 'احذف السهم'],
     [/^Delete (.+)$/, (m) => `احذف ${q(m[1])}`],
   ];

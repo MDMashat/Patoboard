@@ -264,7 +264,7 @@ fn unzip(archive: &Path, out: &Path) -> std::io::Result<()> {
 }
 
 /// Stops the engine whose process id `pid_file` holds, if it is still a running llama-server.
-fn stop_left_over(pid_file: &Path) {
+pub fn stop_left_over(pid_file: &Path) {
     let Some(pid) = std::fs::read_to_string(pid_file).ok().and_then(|s| s.trim().parse::<u32>().ok()) else { return };
     let _ = std::fs::remove_file(pid_file);
     // Only our own kind of process: the id may have been reused by something else since.

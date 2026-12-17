@@ -281,23 +281,82 @@ fn wants_new_diagram(messages: &[Value], board_empty: bool) -> bool {
 
 /// Asks the model (thinking first) for the diagram's content as a plain list: the steps in
 /// their real order with short labels, checks and their branches.
+/// How to draw the kind of diagram the request is about: the shapes and arrow styles that fit,
+/// with an example. Only the parts the request needs (each costs memory on every step).
+pub fn diagram_guide(question: &str) -> String {
+    let q = question.to_lowercase();
+    let any = |w: &[&str]| w.iter().any(|x| q.contains(x));
+    let mut kinds = vec!["ellipse: start or end of a process", "rounded: a step", "decision: a check or choice", "person: a person or role",
+        "cylinder: a database", "document: a document", "cloud: the internet or an outside service", "sticky: a note"];
+    let mut arrows: Vec<&str> = Vec::new();
+    let mut examples: Vec<&str> = Vec::new();
+    let mut layout = "";
+    if any(&["flowchart", "flow chart", "process", "workflow", "procedure", "مخطط انسيابي", "خطوات", "عملية"]) {
+        kinds.extend(["manual_input: something a person types in", "delay: waiting", "subprocess: a step documented elsewhere",
+            "multi_document: several printed papers", "parallelogram: data in or out"]);
+    }
+    if any(&["architecture", "system", "service", "api", "server", "backend", "infrastructure", "microservice", "app ", "بنية", "نظام", "خادم", "تطبيق"]) {
+        kinds.extend(["rectangle: an app or service", "data_store: a queue, cache or file storage", "cube: a server"]);
+        arrows.extend(["flow: a call or request", "dashed: an async event or message"]);
+        examples.push(r#"{"from":"orders","to":"queue","style":"dashed"}"#);
+    }
+    if any(&["entity", " er ", "erd", "database design", "schema", "table", "جدول", "جداول"]) {
+        kinds.push("card: a database table");
+        arrows.extend(["one-to-one", "one-to-many", "many-to-many"]);
+        examples.push(r#"{"from":"members","to":"loans","style":"one-to-many"}"#);
+    }
+    if any(&["uml", "class", "inherit", "subclass", "kind of", "kinds of", "extends", "composition", "وراثة"]) {
+        kinds.push("rectangle: a class");
+        arrows.extend(["inherits: from the child class to its parent", "contains: from the whole to its part"]);
+        examples.extend([r#"{"from":"car","to":"vehicle","style":"inherits"}"#, r#"{"from":"car","to":"engine","style":"contains"}"#]);
+    }
+    if any(&["timeline", "roadmap", "milestone", "quarter", "q1", "phase", "stages", "schedule", "خارطة طريق", "جدول زمني", "مراحل"]) {
+        kinds.push("step: a stage of a timeline (a chevron), left to right");
+        examples.push(r#"{"key":"q1","label":"Q1 Research","kind":"step"}"#);
+        layout = " Use layout \"right\" for a timeline.";
+    }
+    if any(&["mind map", "mindmap", "brainstorm", "خريطة ذهنية"]) {
+        kinds.push("circle: the centre of a mind map");
+        arrows.push("line: a link with no direction");
+    }
+    let mut out = format!("Shape kinds by meaning — {}.", kinds.join("; "));
+    if !arrows.is_empty() {
+        out.push_str(&format!(" Arrow styles — {}; otherwise flow.", arrows.join("; ")));
+    }
+    if !examples.is_empty() {
+        out.push_str(&format!(" For example: {}.", examples.join(" ")));
+    }
+    out.push_str(layout);
+    out.push_str(" The kind goes in \"kind\" and the arrow style in \"style\", never in a label.");
+    out
+}
+
+/// The restyling tool is offered only when the request is about looks (it costs memory, and
+/// small models restyle when they shouldn't).
+fn wants_look(question: &str) -> bool {
+    let q = question.to_lowercase();
+    ["style", "look", "font", "bold", "colo", "dashed", "dotted", "thick", "thin", "border", "shadow", "hand-drawn", "hand drawn",
+        "sketch", "theme", "dark", "corner", "outline", "#", "red", "blue", "green", "yellow", "orange", "purple", "pink", "gray", "grey", "black", "white",
+        "نمط", "خط", "ستايل", "مظهر", "ظل", "لون", "سميك", "منقط", "متقطع"]
+        .iter()
+        .any(|w| q.contains(w))
+}
+
 async fn plan_diagram(port: u16, messages: &[Value], cancel: &AtomicBool) -> Option<String> {
+    let guide = diagram_guide(messages.iter().rev().find(|m| m["role"] == "user").and_then(|m| m["content"].as_str()).unwrap_or(""));
     let mut ask: Vec<Value> = messages.to_vec();
     ask.push(json!({"role": "user", "content":
-        "[Patoboard — before drawing] Plan the diagram first; don't call any tool. Think about what really happens, in order. \
+        format!("[Patoboard — before drawing] Plan the diagram first; don't call any tool. Think about what really happens, in order. \
          Then write ONLY the plan, in English (the labels are put in the user's language when drawing):\n\
          - one line per shape: `key: label (kind)` — the label 2 to 6 words, a concrete action or thing (not a sentence); \
-           the kind fits what the shape IS, as in standard diagrams: `ellipse` for the start and the end of a process, \
-           `rounded` for a step or action, `decision` for a check or a choice, `cylinder` for a database or stored data, \
-           `document` for a document, report or file, `parallelogram` for input or output, `person` for a person or role, \
-           `cloud` for the internet or an external service, `circle` for the centre of a mind map, `sticky` for a note or idea;\n\
-         - then one line per arrow: `key -> key`, or for a decision's branches `key -> key: yes` / `: no` when it asks a \
+           the kind fits what the shape IS, as in standard diagrams. {guide}\n\
+         - then one line per arrow: `key -> key [style]` (style only when not a plain flow), or for a decision's branches `key -> key: yes` / `: no` when it asks a \
            yes-or-no question, and the options themselves when it is a choice (`: card` / `: cash`, not yes / no). \
            Each branch leads to that option's next real step (\"Pay by card\"), never to a shape named only after the option. \
            \"yes\" and \"no\" are only ever arrow labels, never shapes.\n\
          Use 6 to 14 shapes for a process, more for a mind map. Every step belongs to the topic (no unrelated steps). \
          List the shapes in the order things happen, starting with what the person who starts the process does first; \
-         each step happens once (no second pass through the same steps)."}));
+         each step happens once (no second pass through the same steps).")}));
     let a = chat::stream(port, &ask, None, true, cancel, |_, _| {}).await.ok()?;
     let plan = a.text.trim().to_string();
     if std::env::var("PATOBOARD_DEBUG").is_ok() {
@@ -377,8 +436,11 @@ fn unrequested(tool: &str, question: &str) -> Option<String> {
         "لون", "أحمر", "احمر", "أخضر", "اخضر", "أزرق", "ازرق", "أصفر", "اصفر", "برتقالي", "بنفسجي", "وردي", "رمادي"];
     let shapes = ["shape", "kind", "circle", "ellipse", "oval", "diamond", "decision", "hexagon", "triangle", "cylinder", "cloud",
         "sticky", "note", "rectangle", "box", "turn", "convert", "make it", "into a", "شكل", "دائرة", "معين", "حول", "اجعل"];
+    let looks = ["style", "look", "font", "bold", "dashed", "dotted", "thick", "thin", "line", "border", "shadow", "hand", "sketch",
+        "theme", "dark", "light", "corner", "round", "sharp", "outline", "#", "نمط", "خط", "ستايل", "مظهر", "ظل", "سميك", "رفيع", "منقط", "متقطع"];
     match tool {
         "set_color" if !any(&colours) => Some("The user didn't ask for a colour change: leave colours as they are.".into()),
+        "style_shapes" if !any(&looks) && !any(&colours) => Some("The user didn't ask for a different look: leave the style as it is.".into()),
         // A kind change needs both a shape word and a change verb: "Add a step from the decision"
         // names a decision but asks for no reshaping.
         "set_kind" if !any(&shapes) || !any(&["turn", "convert", "change", "make", "reshape", "into", "اجعل", "حول", "حوّل", "غير", "غيّر", "بدل"]) =>
@@ -635,13 +697,23 @@ pub async fn run<F: std::future::Future<Output = Value>>(
             let labels_note = if arabic { " Write every label in Arabic (translate the plan's labels), and reply to the user in Arabic." } else { "" };
             messages.push(json!({"role": "user", "content": format!(
                 "[Patoboard plan — written by you a moment ago, not by the user]\n{plan}\n\n\
-                 Now draw exactly this plan in ONE add_diagram call: every shape with its short label and the kind written \
-                 in brackets (ellipse, rounded, decision, cylinder, document, parallelogram, person, cloud, circle, sticky), \
-                 decisions with their branch labels from the plan, and every arrow from the plan.{labels_note} \
+                 Now draw exactly this plan in ONE add_diagram call: every shape with its short label in \"label\" and its kind \
+                 from the plan in \"kind\" (never in the label), decisions with their branch labels from the plan, and every arrow \
+                 from the plan with its [style] in \"style\".{labels_note} \
                  Afterwards, tell the user in one plain sentence what you drew (no kinds, keys or brackets).")}));
         }
     }
+    // How to draw this kind of diagram, for the drawing itself (the plan has it too).
+    if editing && messages.first().is_some_and(|m| m["role"] == "system") {
+        let sys = format!("{}\n\n{}", messages[0]["content"].as_str().unwrap_or(""), diagram_guide(&question));
+        messages[0]["content"] = json!(sys);
+    }
     let mut tool_list = tools::definitions(files.search, editing);
+    if !wants_look(&question) {
+        if let Some(list) = tool_list.as_array_mut() {
+            list.retain(|t| t["function"]["name"] != "style_shapes");
+        }
+    }
     // Code files: offered when asked for, or when one is on the board to run again.
     let code_on_board = board.items.iter().any(|i| i.file.as_deref().is_some_and(|f| crate::code::check_path(f).is_ok()));
     if files.code && (crate::code::wanted(&question) || (editing && code_on_board)) {
@@ -655,6 +727,7 @@ pub async fn run<F: std::future::Future<Output = Value>>(
     // Set when a change was asked for and nothing was done yet: the next turn must call a tool.
     let mut force = false;
     let mut bad_calls = 0;
+    let mut overflowed = false;
     let mut sources = sources_in;
     let mut idx: Option<index::Index> = None;
     let mut texts: Vec<String> = Vec::new();
@@ -696,6 +769,19 @@ pub async fn run<F: std::future::Future<Output = Value>>(
             Ok(a) => a,
             // A tool call the engine couldn't read (cut off, or broken JSON): the model is told
             // and tries again, instead of the whole answer failing.
+            // Over the model's memory: condense this answer's earlier steps and the earlier
+            // conversation, then try once more, instead of failing.
+            Err(e) if !overflowed && (e.contains("Context size") || e.contains("context size") || e.contains("exceed")) => {
+                overflowed = true;
+                condense_steps(&mut messages, &edits, files.ctx / 2, &tool_list);
+                // Earlier turns of the conversation: keep the system message and the last request.
+                let last_user = messages.iter().rposition(|m| m["role"] == "user" && !m["content"].as_str().unwrap_or("").starts_with("[Patoboard"));
+                if let Some(lu) = last_user {
+                    let mut i = 1;
+                    messages.retain(|_| { let keep = i == 1 || i - 1 >= lu; i += 1; keep });
+                }
+                continue;
+            }
             Err(e) if bad_calls < 2 && (e.contains("parse tool call") || e.contains("tool call")) => {
                 bad_calls += 1;
                 messages.push(json!({"role": "user", "content":
@@ -1222,6 +1308,15 @@ mod how_tests {
 
     #[test]
     fn refuses_unrequested_colour_and_shape_changes() {
+        // The guide has only what the request needs.
+        let er = super::diagram_guide("Draw the database design: tables for members and loans");
+        assert!(er.contains("one-to-many") && er.contains("card") && !er.contains("inherits") && !er.contains("step:"));
+        let uml = super::diagram_guide("Draw a UML class diagram");
+        assert!(uml.contains("inherits") && !uml.contains("one-to-many"));
+        let plain = super::diagram_guide("add a note about the budget");
+        assert!(!plain.contains("Arrow styles") && plain.len() < 400, "{}", plain.len());
+        assert!(super::diagram_guide("draw our 2027 roadmap").contains("\"step\"") );
+        assert!(super::wants_look("make it hand-drawn") && !super::wants_look("add a Refunds step after Ship"));
         assert!(super::unrequested("set_color", "Add a Cancel order step from the decision").is_some());
         assert!(super::unrequested("set_kind", "Add a Cancel order step from the decision").is_some(), "names a decision, asks no reshaping");
         assert!(super::unrequested("set_kind", "make the note a circle").is_none());
@@ -1659,7 +1754,7 @@ mod scenarios {
             for st in c["steps"].as_array().into_iter().flatten() {
                 out.push(st.as_str().unwrap_or("").to_string());
             }
-            if c["op"] == "add_shape" {
+            if c["op"] == "add_shape" || c["op"] == "insert_step" {
                 out.push(c["label"].as_str().unwrap_or("").to_string());
             }
         }
@@ -1796,23 +1891,146 @@ mod scenarios {
     #[test]
     #[ignore]
     fn real_scenarios() {
+        run_cases(cases().into_iter().map(|c| (c, String::new())).collect());
+    }
+
+    /// Hard ones: architecture, ER and UML diagrams, flowchart symbols, timelines and restyling. `PATOBOARD_MODEL_PATH=… cargo test real_hard -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn real_hard_scenarios() {
+        run_cases(hard_cases());
+    }
+
+    fn kinds_of(calls: &[Value]) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        for c in calls {
+            for n in c["nodes"].as_array().into_iter().flatten() {
+                out.push((n["label"].as_str().unwrap_or("").to_lowercase(), n["kind"].as_str().unwrap_or("").to_string()));
+            }
+            if c["op"] == "add_shape" || c["op"] == "insert_step" {
+                out.push((c["label"].as_str().unwrap_or("").to_lowercase(), c["kind"].as_str().unwrap_or("").to_string()));
+            }
+        }
+        out
+    }
+    /// The kind of the shape whose label has one of these words.
+    fn kind_with(calls: &[Value], words: &[&str]) -> Option<String> {
+        kinds_of(calls).into_iter().find(|(l, _)| words.iter().any(|w| l.contains(w))).map(|(_, k)| k)
+    }
+    fn expect_kind(calls: &[Value], words: &[&str], ok: &[&str]) -> Result<(), String> {
+        match kind_with(calls, words) {
+            None => Err(format!("no shape for {words:?}")),
+            Some(k) if ok.contains(&k.as_str()) => Ok(()),
+            Some(k) => Err(format!("{words:?} drawn as {k}, want one of {ok:?}")),
+        }
+    }
+    /// The arrow styles used (connect and diagram arrows).
+    fn arrow_styles(calls: &[Value]) -> Vec<String> {
+        let mut out = Vec::new();
+        for c in calls {
+            for a in c["arrows"].as_array().into_iter().flatten() {
+                out.push(a["style"].as_str().unwrap_or("flow").to_string());
+            }
+            if c["op"] == "connect" {
+                out.push(c["style"].as_str().unwrap_or("flow").to_string());
+            }
+        }
+        out
+    }
+    fn hard_cases() -> Vec<(Case, String)> {
+        vec![
+            (Case { name: "microservices architecture", board: "", ask: "Draw the architecture of a food delivery app: a mobile app and a web app talk to an API gateway. Behind the gateway are the auth, orders, payments and notifications services. Orders and payments each have their own database. Orders publishes events to a message queue that notifications reads from. Payments calls Stripe over the internet.", check: |c, _| {
+                drawn(c, 10)?;
+                let dbs = kinds_of(c).iter().filter(|(l, k)| (l.contains("database") || l.contains("db")) && k == "cylinder").count();
+                if dbs < 2 { return Err(format!("{dbs} databases as cylinders (want 2): {:?}", kinds_of(c))); }
+                expect_kind(c, &["queue", "event"], &["data_store", "cylinder"])?;
+                expect_kind(c, &["stripe"], &["cloud", "cube", "rectangle"])?;
+                let styles = arrow_styles(c);
+                if styles.len() < 9 { return Err(format!("only {} arrows", styles.len())); }
+                nothing_extra(c)
+            }}, String::new()),
+            (Case { name: "library ER diagram", board: "", ask: "Draw the database design for a library as an entity-relationship diagram: tables for members, books, authors and loans. A member has many loans, a book has many loans, and books and authors are many-to-many.", check: |c, _| {
+                drawn(c, 4)?;
+                let s = arrow_styles(c);
+                let one_many = s.iter().filter(|x| *x == "one-to-many").count();
+                if one_many < 2 { return Err(format!("relations not drawn as one-to-many: {s:?}")); }
+                if !s.iter().any(|x| x == "many-to-many") && one_many < 4 { return Err(format!("books–authors not many-to-many: {s:?}")); }
+                Ok(())
+            }}, String::new()),
+            (Case { name: "flowchart symbols", board: "", ask: "Make a proper flowchart with the standard symbols for processing an online order: start; the customer types in the shipping details; check if the item is in stock - if not, wait for restock and check again; charge the card (this payment process is documented separately); print the invoice and the packing slips; end.", check: |c, _| {
+                drawn(c, 6)?;
+                expect_kind(c, &["shipping", "details"], &["manual_input", "parallelogram"])?;
+                expect_kind(c, &["stock?", "in stock"], &["decision"])?;
+                expect_kind(c, &["wait", "restock"], &["delay"])?;
+                expect_kind(c, &["charge", "payment"], &["subprocess"])?;
+                expect_kind(c, &["invoice", "slip"], &["multi_document", "document"])?;
+                Ok(())
+            }}, String::new()),
+            (Case { name: "UML inheritance and composition", board: "", ask: "Draw a UML class diagram: Vehicle is the base class; Car, Truck and Motorcycle are kinds of Vehicle. A Car has an Engine and has Wheels.", check: |c, _| {
+                drawn(c, 6)?;
+                let s = arrow_styles(c);
+                if s.iter().filter(|x| *x == "inherits").count() < 3 { return Err(format!("not 3 inheritance arrows: {s:?}")); }
+                if !s.iter().any(|x| x == "contains") { return Err(format!("no composition (contains) arrow: {s:?}")); }
+                Ok(())
+            }}, String::new()),
+            (Case { name: "roadmap timeline", board: "", ask: "Draw our 2027 product roadmap as a left-to-right timeline of stages: Q1 research, Q2 private beta, Q3 public launch, Q4 scale to Europe.", check: |c, _| {
+                let l = drawn(c, 4)?;
+                let steps = kinds_of(c).iter().filter(|(_, k)| k == "step" || k == "block_arrow").count();
+                if steps < 3 { return Err(format!("stages not drawn as timeline steps (chevrons): {:?}", kinds_of(c))); }
+                let at = |w: &str| l.iter().position(|x| x.to_lowercase().contains(w));
+                if let (Some(a), Some(b)) = (at("research"), at("launch")) { if a > b { return Err("out of order".into()); } }
+                Ok(())
+            }}, String::new()),
+            (Case { name: "Arabic clinic architecture", board: "", ask: "ارسم بنية نظام حجز مواعيد لعيادة: المريض يستخدم تطبيق الجوال، والتطبيق يتصل بخادم الحجز، والخادم يحفظ المواعيد في قاعدة بيانات ويرسل رسائل تذكير عبر خدمة الرسائل النصية في السحابة", check: |c, _| {
+                let l = drawn(c, 4)?;
+                if l.iter().any(|x| x.chars().any(|ch| ch.is_ascii_alphabetic())) { return Err(format!("English labels: {l:?}")); }
+                expect_kind(c, &["المريض"], &["person"])?;
+                expect_kind(c, &["قاعدة"], &["cylinder"])?;
+                expect_kind(c, &["الرسائل", "رسائل"], &["cloud", "cube", "rounded", "rectangle"])?;
+                Ok(())
+            }}, String::new()),
+            (Case { name: "restyle: hand-drawn, red thick dashed database", board: SAMPLE, ask: "Make the whole board look like a hand-drawn sketch, and give the database a red, thick, dashed border.", check: |c, _| {
+                let st = ops(c, "style_shapes");
+                if !st.iter().any(|x| x["style"]["hand_drawn"] == true && x["scope"] == "all") { return Err(format!("not hand-drawn everywhere: {st:?}")); }
+                let db = st.iter().find(|x| x["ids"].as_array().is_some_and(|a| a.iter().any(|i| i == "s4"))).ok_or("database not restyled")?;
+                if db["style"]["line_style"] != "dashed" { return Err(format!("not dashed: {}", db["style"])); }
+                if db["style"]["line_width"].as_f64().unwrap_or(0.0) < 2.0 { return Err(format!("not thick: {}", db["style"])); }
+                if db["style"]["line"] != "red" && !db["style"]["line"].as_str().is_some_and(|x| x.starts_with('#')) { return Err(format!("border not red: {}", db["style"])); }
+                Ok(())
+            }}, String::new()),
+            (Case { name: "a plain addition changes no style", board: SAMPLE, ask: "Add a Refunds step after Ship.", check: |c, _| {
+                if let Some(x) = c.iter().find(|x| ["style_shapes", "set_color", "set_kind"].contains(&x["op"].as_str().unwrap_or(""))) {
+                    return Err(format!("restyled what wasn't asked: {}", x["step"]));
+                }
+                if !labels(c).iter().any(|l| l.to_lowercase().contains("refund")) { return Err("no Refunds step".into()); }
+                Ok(())
+            }}, String::new()),
+        ]
+    }
+
+    fn run_cases(list: Vec<(Case, String)>) {
         let home = std::path::PathBuf::from(std::env::var("HOME").unwrap());
         let tmp = std::env::temp_dir().join("patoboard-scenarios");
         let server = crate::engine::find(&tmp, &home).expect("a llama-server");
         let model = std::path::PathBuf::from(std::env::var("PATOBOARD_MODEL_PATH").expect("PATOBOARD_MODEL_PATH"));
-        let only: Option<usize> = std::env::var("PATOBOARD_ONLY").ok().and_then(|v| v.parse().ok());
+        // PATOBOARD_ONLY=3 or 3,6,8: just those scenarios.
+        let only: Option<Vec<usize>> = std::env::var("PATOBOARD_ONLY").ok().map(|v| v.split(',').filter_map(|x| x.trim().parse().ok()).collect());
         let think = std::env::var("PATOBOARD_THINK").is_ok();
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let mut failed = Vec::new();
         rt.block_on(async {
             let mut engine = crate::engine::Engine::default();
-            let port = engine.ensure(&server.path, &model, 8192, &tmp.join("engine.log")).await.unwrap();
-            for (n, case) in cases().into_iter().enumerate() {
-                if only.is_some_and(|o| o != n + 1) { continue; }
+            // PATOBOARD_PORT: an engine already running the model (no second copy in memory).
+            let port = match std::env::var("PATOBOARD_PORT").ok().and_then(|p| p.parse().ok()) {
+                Some(p) => p,
+                None => engine.ensure(&server.path, &model, 8192, &tmp.join("engine.log")).await.unwrap(),
+            };
+            for (n, (case, instructions)) in list.into_iter().enumerate() {
+                if only.as_ref().is_some_and(|o| !o.contains(&(n + 1))) { continue; }
                 let summary = if case.board.is_empty() { "The board is empty.".to_string() } else { crate::summary::summarize(case.board, &[]) };
                 let arabic = case.ask.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c));
                 let system = chat::system_prompt(&chat::Context {
-                    project: "demo-project", board_title: "Main", board_summary: &summary, instructions: "", today: "2026-12-16",
+                    project: "demo-project", board_title: "Main", board_summary: &summary, instructions: &instructions, today: "2026-12-16",
                     language: if arabic { "ar" } else { "en" }, mentioned: &[], file_list: &[], passages: &[], web: &[], web_numbers: &[], memory: &[],
                 });
                 let history = vec![crate::project::Message { role: "user".into(), text: case.ask.into(), at: 0, model: None, stopped: false, edits: vec![], sources: vec![], usage: None }];

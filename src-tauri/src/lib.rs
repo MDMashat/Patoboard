@@ -911,6 +911,9 @@ pub fn run() {
         .setup(|app| {
             let dir = app.path().data_dir()?.join("Patoboard");
             let store = Store::load(dir.clone())?;
+            // An engine left by a Patoboard that was force-quit or crashed still holds a model
+            // in memory: free it now, not only when the next question loads a model.
+            engine::stop_left_over(&dir.join("logs/engine.pid"));
             app.manage(ai::Ai::new(dir.clone(), app.path().home_dir()?)?);
             // The MCP server for agents like Claude Code, when it is turned on.
             let server = mcp::Mcp::new(&dir);
