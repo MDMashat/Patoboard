@@ -227,7 +227,7 @@ window.addEventListener('beforeunload', () => { flush(); });
 // The editor is loaded only now that we listen: it asks for its settings ('configure') as soon
 // as it starts, and waits forever if nobody answers.
 // The editor gets the app's language (its menus and panels in Arabic, right to left).
-frame.src = frame.dataset.src + (language() === 'ar' ? '&lang=ar' : '');
+frame.src = frame.dataset.src + (language() !== 'en' ? `&lang=${language()}` : '');
 
 /** Shows the board again from disk, dropping unsaved edits (after a change made outside). */
 export async function reloadFromDisk() {

@@ -80,8 +80,17 @@ pub fn system_prompt(c: &Context) -> String {
     if !c.file_list.is_empty() {
         s.push_str("- search_files searches the text of every file in the project. Use it when the answer may be in a file.\n");
     }
-    if c.language == "ar" {
-        s.push_str("- The app is in Arabic: answer in Arabic unless the user writes in another language. Labels you put on the board are in the user's language too.\n");
+    // The window's language is the default for answers (a question in another language wins).
+    let app_lang = match c.language {
+        "ar" => Some("Arabic"),
+        "es" => Some("Spanish"),
+        "fr" => Some("French"),
+        _ => None,
+    };
+    if let Some(name) = app_lang {
+        s.push_str(&format!(
+            "- The app is in {name}: answer in {name} unless the user writes in another language. Labels you put on the board are in the user's language too.\n"
+        ));
     }
     if !c.memory.is_empty() {
         s.push_str("\nWhat you remember about this project (facts the user asked you to remember; use them):\n");

@@ -878,6 +878,9 @@ input, textarea, [contenteditable="true"], [contenteditable=""],
 .chat-head .ptabs { flex: 0 1 auto; min-width: 0; overflow: hidden; }
 .ptabs button { min-width: 0; flex: 0 1 auto; }
 .ptabs button span { overflow: hidden; text-overflow: ellipsis; }
+/* Set by app.js when the names don't fit whole (long languages, narrow panel): icons only. */
+.ptabs.icons-only button span { display: none; }
+.ptabs.icons-only button { padding: 0 9px; }
 @container aipanel (max-width: 420px) {
   .ptabs button span { display: none; }
   .ptabs button { padding: 0 9px; }

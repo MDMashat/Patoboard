@@ -1081,6 +1081,8 @@ fn answer_style(length: &str, lang: &str) -> String {
     match lang {
         "en" => s.push_str("\n\nAlways answer in English, whatever the language of the question (board labels you write too)."),
         "ar" => s.push_str("\n\nAlways answer in Arabic, whatever the language of the question (board labels you write too)."),
+        "es" => s.push_str("\n\nAlways answer in Spanish, whatever the language of the question (board labels you write too)."),
+        "fr" => s.push_str("\n\nAlways answer in French, whatever the language of the question (board labels you write too)."),
         _ => {}
     }
     s
@@ -1421,6 +1423,7 @@ mod tests {
         assert!(super::answer_style("short", "auto").contains("short"));
         assert!(super::answer_style("detailed", "ar").contains("detailed") && super::answer_style("detailed", "ar").contains("Arabic"));
         assert!(super::answer_style("normal", "en").contains("English"));
+        assert!(super::answer_style("normal", "fr").contains("French"));
     }
 
     #[test]

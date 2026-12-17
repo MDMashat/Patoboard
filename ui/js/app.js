@@ -595,7 +595,8 @@ async function createBoard(e) {
       await board.whenLoaded().catch(() => {});
       // In the description's own language, so an Arabic request is all Arabic.
       const arabic = /[\u0600-\u06FF]/.test(describe);
-      chat.send(arabic ? `ارسم هذا على اللوحة: ${describe}` : language() === 'ar' && !arabic ? `Draw this on the board: ${describe}` : t('Draw this on the board: {text}', { text: describe }));
+      // (An English description in the Arabic window stays English.)
+      chat.send(arabic ? `ارسم هذا على اللوحة: ${describe}` : language() === 'ar' ? `Draw this on the board: ${describe}` : t('Draw this on the board: {text}', { text: describe }));
     }
   } catch (err) {
     $('nb-status').textContent = String(err);
@@ -1057,7 +1058,10 @@ function paletteItems() {
     item(A, document.documentElement.dataset.theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme', () => {
       state.settings.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; applyTheme(); saveSettings();
     }),
-    item(A, language() === 'ar' ? 'Switch to English' : 'Switch to Arabic', () => settingsHooks.setLanguage(language() === 'ar' ? 'en' : 'ar')),
+    // One command per other language, named in that language too ("Switch to Spanish · Español").
+    ...[['en', 'Switch to English', 'English'], ['ar', 'Switch to Arabic', 'العربية'], ['es', 'Switch to Spanish', 'Español'], ['fr', 'Switch to French', 'Français']]
+      .filter(([code]) => code !== language())
+      .map(([code, label, own]) => ({ ...item(A, label, () => settingsHooks.setLanguage(code)), label: `${t(label)} · ${own}` })),
   ];
   if (ready) {
     actions.push(
@@ -1503,7 +1507,7 @@ async function refreshModel() {
   dot.classList.toggle('ready', !!(m && models.engine_running));
   dot.classList.toggle('none', !m || !models.engine);
   $('model-pill').title = !m ? t('Choose an AI model') : !models.engine ? t('The AI engine is missing')
-    : models.engine_running ? `${m.name} is loaded and ready` : `${m.name}: loads with your next question`;
+    : models.engine_running ? t('{name} is loaded and ready', { name: m.name }) : t('{name}: loads with your next question', { name: m.name });
   setModelState(!m ? '' : models.engine_running ? 'ready' : 'idle');
 }
 /** The model's state in words next to its name: ready, loading…, or nothing when not loaded. */
@@ -1719,5 +1723,20 @@ async function mcpHandle({ request, op, args }) {
     reply({ error: 'Unknown request' });
   } catch (err) {
     reply({ error: String(err) });
+  }
+}
+
+// The panel's tabs show their names only when every name fits whole; otherwise icons (the
+// names stay in the tooltips). Measured, so it works for any language and panel width.
+{
+  const tabs = document.querySelector('.chat-head .ptabs');
+  if (tabs && 'ResizeObserver' in window) {
+    const fit = () => {
+      tabs.classList.remove('icons-only');
+      const cut = [...tabs.querySelectorAll('button span')].some((sp) => sp.offsetWidth && sp.scrollWidth > sp.offsetWidth + 1)
+        || tabs.scrollWidth > tabs.clientWidth + 1;
+      tabs.classList.toggle('icons-only', cut);
+    };
+    new ResizeObserver(fit).observe(tabs.parentElement);
   }
 }

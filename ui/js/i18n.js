@@ -1,24 +1,31 @@
-// Languages: English and Arabic. `t('English text', { vars })` returns the text in the app's
-// language; the English text is the key, so a missing translation shows English, never a gap.
-// Arabic switches the whole window to right-to-left.
+// Languages: English, Arabic, Spanish and French. `t('English text', { vars })` returns the text
+// in the app's language; the English text is the key, so a missing translation shows English,
+// never a gap. Arabic switches the whole window to right-to-left.
+import { ES } from './i18n-es.js';
+import { FR } from './i18n-fr.js';
 
-let lang = (() => { try { return localStorage.getItem('patoboard-lang') === 'ar' ? 'ar' : 'en'; } catch { return 'en'; } })();
+/** The languages the window can be in. */
+export const LANGUAGES = ['en', 'ar', 'es', 'fr'];
+const known = (l) => (LANGUAGES.includes(l) ? l : 'en');
+
+let lang = (() => { try { return known(localStorage.getItem('patoboard-lang')); } catch { return 'en'; } })();
 document.documentElement.lang = lang;
 document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+const dict = () => ({ ar: AR, es: ES, fr: FR })[lang];
 
 export function language() { return lang; }
 export const isRtl = () => lang === 'ar';
 
 /** Sets the language and the page's direction. */
 export function setLanguage(l) {
-  lang = l === 'ar' ? 'ar' : 'en';
+  lang = known(l);
   try { localStorage.setItem('patoboard-lang', lang); } catch { /* private mode */ }
   document.documentElement.lang = lang;
   document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
 }
 
 export function t(en, vars) {
-  let s = (lang === 'ar' && AR[en]) || en;
+  let s = (lang !== 'en' && dict()?.[en]) || en;
   if (vars) s = s.replace(/\{(\w+)\}/g, (_, k) => (vars[k] ?? ''));
   return s;
 }
@@ -34,7 +41,7 @@ export function translatePage(root = document.body) {
   while (walker.nextNode()) nodes.push(walker.currentNode);
   for (const n of nodes) {
     const key = n.nodeValue.trim();
-    if (key && AR[key]) n.nodeValue = n.nodeValue.replace(key, AR[key]);
+    if (key && dict()?.[key]) n.nodeValue = n.nodeValue.replace(key, dict()[key]);
   }
   for (const [attr, key] of [['title', 'i18nTitle'], ['aria-label', 'i18nLabel'], ['placeholder', 'i18nPlaceholder'], ['data-tip', 'i18nTip']]) {
     for (const el of (root.parentElement || root).querySelectorAll(`[${attr}]`)) {
@@ -46,7 +53,7 @@ export function translatePage(root = document.body) {
 }
 
 /** Arabic digits stay Western (as on most Arabic Macs); dates follow the language. */
-export function locale() { return lang === 'ar' ? 'ar-u-nu-latn' : undefined; }
+export function locale() { return lang === 'ar' ? 'ar-u-nu-latn' : lang === 'en' ? undefined : lang; }
 
 const AR = {
   // ----- general -----
@@ -742,7 +749,11 @@ const AR = {
   'Switch to dark theme': 'التبديل إلى السمة الداكنة',
   'Switch to light theme': 'التبديل إلى السمة الفاتحة',
   'Switch to Arabic': 'التبديل إلى العربية',
+  "Resize the AI panel": "تغيير حجم لوحة الذكاء الاصطناعي",
+  "Drag to resize · double-click for the default width": "اسحب لتغيير الحجم · انقر مرتين للعرض الافتراضي",
   'Switch to English': 'التبديل إلى الإنجليزية',
+  'Switch to Spanish': 'التبديل إلى الإسبانية',
+  'Switch to French': 'التبديل إلى الفرنسية',
   'Focus the chat': 'الانتقال إلى المحادثة',
   'Board history…': 'سجل اللوحة…',
   'New session ': 'جلسة جديدة',

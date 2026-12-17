@@ -167,7 +167,7 @@ function aiTab() {
   compact.checked = s.ai_autocompact !== false;
   compact.addEventListener('change', () => { s.ai_autocompact = compact.checked; hooks.saveSettings(); });
   const ctx = el('select', { id: 'set-ctx' }, ...[8192, 16384, 32768].map((n) =>
-    el('option', { value: String(n) }, `${n / 1024}K tokens${n === 8192 ? ' (default)' : ''}`)));
+    el('option', { value: String(n) }, n === 8192 ? t('{n}K tokens (default)', { n: n / 1024 }) : t('{n}K tokens', { n: n / 1024 }))));
   // Drawing needs at least 8K: the tool instructions alone take about 3,600 tokens.
   ctx.value = String(Math.max(8192, s.ai_context || 8192));
   ctx.addEventListener('change', () => { s.ai_context = Number(ctx.value); hooks.saveSettings(); });
@@ -183,7 +183,10 @@ function aiTab() {
     return box;
   };
   const length = choice('ai_length', [['short', t('Short')], ['normal', t('Normal')], ['detailed', t('Detailed')]], 'normal', t('Answer length'));
-  const answerLang = choice('ai_answer_lang', [['auto', t('Same as the question')], ['en', 'English'], ['ar', 'العربية']], 'auto', t('Answer language'));
+  const answerLang = el('select', { 'aria-label': t('Answer language') }, ...[['auto', t('Same as the question')], ['en', 'English'], ['ar', 'العربية'], ['es', 'Español'], ['fr', 'Français']]
+    .map(([v, text]) => el('option', { value: v }, text)));
+  answerLang.value = s.ai_answer_lang || 'auto';
+  answerLang.addEventListener('change', () => { s.ai_answer_lang = answerLang.value; hooks.saveSettings(); });
   // One switch per source, under "Look facts up" (only used when that is on).
   const source = (key, name, what) => el('label', { class: 'set-row check sub' + (s.ai_web ? '' : ' off') }, toggle(key),
     el('div', { class: 'grow' }, el('strong', {}, name), el('div', { class: 'muted small' }, t(what))));
@@ -451,7 +454,7 @@ listen('download-progress', (p) => {
 function lookTab() {
   const s = hooks.settings();
   const themes = [['system', t('Follow the system')], ['light', t('Light')], ['dark', t('Dark')]];
-  const langs = [['en', 'English'], ['ar', 'العربية']];
+  const langs = [['en', 'English'], ['ar', 'العربية'], ['es', 'Español'], ['fr', 'Français']];
   const lang = el('div', { class: 'segmented', role: 'radiogroup', 'aria-label': t('Language') }, ...langs.map(([v, label]) =>
     el('button', { role: 'radio', 'aria-checked': String((s.language || 'en') === v),
       onclick: () => { if ((s.language || 'en') !== v) hooks.setLanguage(v); } }, label)));
@@ -708,12 +711,16 @@ function renderSetup() {
     fill(
       el('span', { class: 'duck big-duck', 'aria-hidden': 'true' }),
       el('p', { class: 'step' }, t('Step {n} of {total}', { n: 1, total: 3 })),
-      el('h1', {}, 'Choose your language · اختر لغتك'),
+      el('h1', {}, 'Choose your language · اختر لغتك · Elige tu idioma · Choisissez votre langue'),
       el('div', { class: 'options lang-options', role: 'radiogroup' },
         el('button', { class: 'option', role: 'radio', 'aria-checked': String((hooks.settings().language || 'en') === 'en'), onclick: () => pickLang('en') },
           el('span', { class: 'radio' }), el('span', { class: 'grow' }, el('strong', {}, 'English'), el('span', { class: 'muted small' }, 'Left to right'))),
         el('button', { class: 'option', role: 'radio', dir: 'rtl', 'aria-checked': String(hooks.settings().language === 'ar'), onclick: () => pickLang('ar') },
-          el('span', { class: 'radio' }), el('span', { class: 'grow' }, el('strong', {}, 'العربية'), el('span', { class: 'muted small' }, 'من اليمين إلى اليسار')))),
+          el('span', { class: 'radio' }), el('span', { class: 'grow' }, el('strong', {}, 'العربية'), el('span', { class: 'muted small' }, 'من اليمين إلى اليسار'))),
+        el('button', { class: 'option', role: 'radio', 'aria-checked': String(hooks.settings().language === 'es'), onclick: () => pickLang('es') },
+          el('span', { class: 'radio' }), el('span', { class: 'grow' }, el('strong', {}, 'Español'), el('span', { class: 'muted small' }, 'De izquierda a derecha'))),
+        el('button', { class: 'option', role: 'radio', 'aria-checked': String(hooks.settings().language === 'fr'), onclick: () => pickLang('fr') },
+          el('span', { class: 'radio' }), el('span', { class: 'grow' }, el('strong', {}, 'Français'), el('span', { class: 'muted small' }, 'De gauche à droite')))),
       el('p', { class: 'muted small' }, t('You can change it any time in Settings → Appearance.')));
   } else if (step === 1) {
     const options = [];
