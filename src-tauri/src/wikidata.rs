@@ -241,3 +241,158 @@ mod tests {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Facts for any question: the subject's item, with every statement it has.
+// ---------------------------------------------------------------------------
+
+/// Statements per property, and properties per item, the AI gets (the most used first).
+const VALUES_PER_PROP: usize = 6;
+const MAX_PROPS: usize = 60;
+const FACT_CHARS: usize = 3000;
+
+/// The Wikidata item for a query, with its facts as lines ("date of birth: 15 January 1876"),
+/// labels in `lang` (else English). None if nothing fits the query.
+pub async fn facts(query: &str, lang: &str) -> Option<crate::websearch::Hit> {
+    let client = crate::web::client(15).ok()?;
+    let found = get(&client, &[("action", "wbsearchentities"), ("search", query), ("language", lang), ("uselang", lang), ("type", "item"), ("limit", "5"), ("format", "json")]).await.ok()?;
+    let first = found["search"].as_array()?.iter().find(|r| {
+        // Not a disambiguation page or a list.
+        let d = r["description"].as_str().unwrap_or("").to_lowercase();
+        !d.contains("disambiguation") && !d.contains("wikimedia list")
+    })?;
+    let id = first["id"].as_str()?.to_string();
+    let languages = if lang == "en" { "en".to_string() } else { format!("{lang}|en") };
+    let item = get(&client, &[("action", "wbgetentities"), ("ids", &id), ("props", "labels|descriptions|claims"), ("languages", &languages), ("format", "json")]).await.ok()?;
+    let e = &item["entities"][&id];
+    let pick = |v: &Value| v[lang]["value"].as_str().or_else(|| v["en"]["value"].as_str()).map(String::from);
+    let label = pick(&e["labels"]).unwrap_or_else(|| id.clone());
+    let description = pick(&e["descriptions"]).unwrap_or_default();
+
+    // Statements, most-used properties first; ids and external identifiers left out.
+    let claims = e["claims"].as_object()?;
+    let mut props: Vec<(&String, &Vec<Value>)> = claims.iter().filter_map(|(p, v)| v.as_array().map(|a| (p, a))).collect();
+    props.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(b.0)));
+    let mut rows: Vec<(String, Vec<Value>)> = Vec::new();
+    for (p, list) in props {
+        let values: Vec<Value> = list
+            .iter()
+            .filter(|c| c["rank"] != "deprecated")
+            .filter(|c| !matches!(c["mainsnak"]["datatype"].as_str(), Some("external-id" | "commonsMedia" | "wikibase-property" | "math" | "geo-shape" | "tabular-data")))
+            .filter_map(|c| c["mainsnak"]["datavalue"].as_object().map(|_| c["mainsnak"]["datavalue"].clone()))
+            .take(VALUES_PER_PROP)
+            .collect();
+        if !values.is_empty() {
+            rows.push((p.clone(), values));
+        }
+        if rows.len() == MAX_PROPS {
+            break;
+        }
+    }
+    // Names for the properties and the items they point to (50 per request, as the API allows).
+    let mut ids: Vec<String> = rows.iter().map(|(p, _)| p.clone()).collect();
+    for (_, values) in &rows {
+        for v in values {
+            if let Some(i) = v["value"]["id"].as_str() {
+                ids.push(i.to_string());
+            }
+            if let Some(unit) = v["value"]["unit"].as_str().and_then(|u| u.rsplit('/').next()).filter(|u| u.starts_with('Q')) {
+                ids.push(unit.to_string());
+            }
+        }
+    }
+    ids.sort();
+    ids.dedup();
+    let mut names: HashMap<String, String> = HashMap::new();
+    for chunk in ids.chunks(50) {
+        let joined = chunk.join("|");
+        if let Ok(v) = get(&client, &[("action", "wbgetentities"), ("ids", &joined), ("props", "labels"), ("languages", &languages), ("format", "json")]).await {
+            for (i, ent) in v["entities"].as_object().into_iter().flatten() {
+                if let Some(n) = pick(&ent["labels"]) {
+                    names.insert(i.clone(), n);
+                }
+            }
+        }
+    }
+    let mut text = format!("{label}{}\n", if description.is_empty() { String::new() } else { format!(" — {description}") });
+    for (p, values) in &rows {
+        let shown: Vec<String> = values.iter().filter_map(|v| value_text(v, &names)).collect();
+        if shown.is_empty() {
+            continue;
+        }
+        let line = format!("{}: {}\n", names.get(p).cloned().unwrap_or_else(|| p.clone()), shown.join("; "));
+        if text.chars().count() + line.chars().count() > FACT_CHARS {
+            break;
+        }
+        text.push_str(&line);
+    }
+    let url = format!("https://www.wikidata.org/wiki/{id}");
+    let cite = crate::project::Ref {
+        url: url.clone(),
+        title: label.clone(),
+        kind: "wikidata".into(),
+        venue: "Wikidata".into(),
+        at: crate::util::now_ms(),
+        ..Default::default()
+    };
+    Some(crate::websearch::Hit { title: format!("{label} (Wikidata)"), url, text, cite })
+}
+
+/// A statement's value as text: an item's name, a date at its precision, an amount with its
+/// unit, a place's coordinates, or the text itself.
+fn value_text(v: &Value, names: &HashMap<String, String>) -> Option<String> {
+    let val = &v["value"];
+    match v["type"].as_str()? {
+        "wikibase-entityid" => {
+            let id = val["id"].as_str()?;
+            Some(names.get(id).cloned().unwrap_or_else(|| id.to_string()))
+        }
+        "time" => date_text(val["time"].as_str()?, val["precision"].as_u64().unwrap_or(11)),
+        "quantity" => {
+            let amount = val["amount"].as_str()?.trim_start_matches('+');
+            let unit = val["unit"].as_str().and_then(|u| u.rsplit('/').next()).filter(|u| u.starts_with('Q')).and_then(|u| names.get(u));
+            Some(match unit { Some(u) => format!("{amount} {u}"), None => amount.to_string() })
+        }
+        "globecoordinate" => Some(format!("{:.4}, {:.4}", val["latitude"].as_f64()?, val["longitude"].as_f64()?)),
+        "monolingualtext" => val["text"].as_str().map(String::from),
+        "string" => val.as_str().map(String::from),
+        _ => None,
+    }
+}
+
+/// "+1876-01-15T00:00:00Z" at precision 11 → "15 January 1876"; 9 → "1876"; 10 → "January 1876";
+/// years before the common era get "BCE".
+fn date_text(t: &str, precision: u64) -> Option<String> {
+    const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    let bce = t.starts_with('-');
+    let mut parts = t.trim_start_matches(['+', '-']).split(['-', 'T']);
+    let year: i64 = parts.next()?.parse().ok()?;
+    let month: usize = parts.next()?.parse().ok()?;
+    let day: u32 = parts.next()?.parse().ok()?;
+    let era = if bce { " BCE" } else { "" };
+    Some(match precision {
+        11.. if month > 0 && day > 0 => format!("{day} {} {year}{era}", MONTHS[month - 1]),
+        10.. if month > 0 => format!("{} {year}{era}", MONTHS[month - 1]),
+        9 => format!("{year}{era}"),
+        8 => format!("{}s{era}", year / 10 * 10),
+        7 => format!("{}th century{era}", (year - 1) / 100 + 1),
+        _ => format!("{year}{era}"),
+    })
+}
+
+#[cfg(test)]
+mod fact_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn values_read_as_text() {
+        let names: HashMap<String, String> = [("Q5".to_string(), "human".to_string()), ("Q11573".to_string(), "metre".to_string())].into();
+        assert_eq!(value_text(&json!({"type": "wikibase-entityid", "value": {"id": "Q5"}}), &names).unwrap(), "human");
+        assert_eq!(value_text(&json!({"type": "time", "value": {"time": "+1876-01-15T00:00:00Z", "precision": 11}}), &names).unwrap(), "15 January 1876");
+        assert_eq!(value_text(&json!({"type": "time", "value": {"time": "+1932-00-00T00:00:00Z", "precision": 9}}), &names).unwrap(), "1932");
+        assert_eq!(value_text(&json!({"type": "time", "value": {"time": "-0500-00-00T00:00:00Z", "precision": 9}}), &names).unwrap(), "500 BCE");
+        assert_eq!(value_text(&json!({"type": "quantity", "value": {"amount": "+8848.86", "unit": "http://www.wikidata.org/entity/Q11573"}}), &names).unwrap(), "8848.86 metre");
+        assert_eq!(value_text(&json!({"type": "globecoordinate", "value": {"latitude": 24.7136, "longitude": 46.6753}}), &names).unwrap(), "24.7136, 46.6753");
+    }
+}

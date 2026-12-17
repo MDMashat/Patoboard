@@ -9,7 +9,7 @@ A whiteboard for your ideas, with an AI that runs entirely on your computer.
 Open any folder as a project, think on an infinite board, and ask Pato, the AI, to draw
 flowcharts, mind maps and processes, explain what's on the board, or change it for you.
 Your boards and conversations stay on your computer: the AI model runs locally. (Only if you turn
-it on, looking facts up sends search words to Wikipedia, PubMed or OpenAlex; links you paste are
+it on, looking facts up sends search words to Wikipedia, Wikidata, PubMed or OpenAlex; links you paste are
 fetched.)
 
 ![Patoboard: the AI drew a café ordering flow, then added a payment check when asked](docs/screenshot.jpg)
@@ -37,7 +37,8 @@ choose **Open**. Settings → About tells you when a newer version is out.
   outside the project. The output comes back to the AI; it can run the same file again later.
 - **An AI that reads.** It sees the board (shapes, their kinds, colours and connections), what
   you selected and your project's files.
-- **Trusted sources, cited.** If you allow it, the AI looks facts up on Wikipedia, and health or
+- **Trusted sources, cited.** If you allow it, the AI looks facts up on Wikipedia (in English and in
+  the question's language) and Wikidata, and health or
   research questions also in PubMed and peer-reviewed journals (OpenAlex). It cites them as [1],
   [2], and each board's **References** (under Assets) lists them in IEEE style. Delete one and the
   AI won't use it on that board again.

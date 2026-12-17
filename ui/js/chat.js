@@ -435,12 +435,13 @@ function webChip(url, n, ref) {
   } catch { /* shown as it is */ }
   const wiki = /wikipedia\.org$/.test(host);
   const article = ref?.kind === 'article';
-  if (article) title = ref.title;
+  const wikidata = ref?.kind === 'wikidata' || /wikidata\.org$/.test(host);
+  if ((article || wikidata) && ref?.title) title = ref.title;
   return el('button', { type: 'button', class: 'file-chip web-chip' + (ref?.removed ? ' removed' : ''), title: ref?.removed ? t('Deleted from this board’s references') : url,
     onclick: () => invoke('open_url', { url }).catch(() => {}) },
-    el('span', { class: 'kind k-web' }, wiki ? 'W' : article ? '§' : '↗'),
+    el('span', { class: 'kind k-web' }, wiki ? 'W' : wikidata ? 'D' : article ? '§' : '↗'),
     n ? el('span', { class: 'ref-n' }, `[${n}]`) : null,
-    el('bdi', {}, title && (wiki || article) ? title : host));
+    el('bdi', {}, title && (wiki || article || wikidata) ? title : host));
 }
 
 /** The web pages and links a conversation used, in the order first used: [1] is the first.

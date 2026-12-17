@@ -182,7 +182,7 @@ function aiTab() {
       speed),
     el('label', { class: 'set-row check' }, web,
       el('div', { class: 'grow' }, el('strong', {}, t('Look facts up in trusted sources')),
-        el('div', { class: 'muted small' }, t('When a question needs real-world facts, the AI searches Wikipedia (Arabic or English). Health questions also search PubMed, and research questions peer-reviewed journals (OpenAlex). It cites them as [1], [2], listed under Assets → References. Only the search words leave your computer. Links you paste in the chat are always read.')))),
+        el('div', { class: 'muted small' }, t('When a question needs real-world facts, the AI searches Wikipedia (in English and in the question’s language) and Wikidata. Health questions also search PubMed, and research questions peer-reviewed journals (OpenAlex). It cites them as [1], [2], listed under Assets → References. Only the search words leave your computer. Links you paste in the chat are always read.')))),
     el('label', { class: 'set-row check' }, think,
       el('div', { class: 'grow' }, el('strong', {}, t('Think before answering')),
         el('div', { class: 'muted small' }, t('Qwen3 models can reason first. Slower, sometimes better for hard questions.')))),
@@ -460,10 +460,10 @@ function aboutTab() {
     el('section', { class: 'set-section' },
       el('h3', {}, t('Sources the AI can look facts up in')),
       el('div', { class: 'set-list' },
-        credit('Wikipedia', 'Encyclopedia articles, Arabic and English', 'CC BY-SA'),
+        credit('Wikipedia', 'Encyclopedia articles, in English and in the question’s language', 'CC BY-SA'),
         credit('PubMed', 'Medical journal articles (US National Library of Medicine)', 'NCBI'),
         credit('OpenAlex', 'Peer-reviewed journal articles', 'CC0'),
-        credit('Wikidata', 'Family trees', 'CC0'))),
+        credit('Wikidata', 'Facts about people, places, things and events: dates, numbers and how they are linked', 'CC0'))),
   ];
 }
 

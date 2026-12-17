@@ -46,17 +46,26 @@ pub async fn web_look_up(
     cancel: &AtomicBool,
     mut shown: impl FnMut(&str, &str),
 ) -> Vec<crate::websearch::Hit> {
-    let arabic = question.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c));
+    // English Wikipedia (the largest), and the one in the question's own language.
+    let own = crate::websearch::language_of(question);
     let fit = crate::scholar::fits(question);
     let mut hits: Vec<crate::websearch::Hit> = Vec::new();
     let mut english = None;
     // With journal articles coming, Wikipedia gives the background in one page.
     let wiki_n = if fit.research { 1 } else { 2 };
-    for (lang, n) in [("en", wiki_n), ("ar", 1)] {
-        if lang == "ar" && !arabic || cancel.load(Ordering::Relaxed) {
+    let mut langs = vec![("en", wiki_n)];
+    if own != "en" {
+        langs.push((own, 1));
+    }
+    let mut own_query = None;
+    for (lang, n) in langs {
+        if cancel.load(Ordering::Relaxed) {
             continue;
         }
-        let Some(q) = search_query(port, question, lang == "ar", cancel).await else { continue };
+        let Some(q) = subject_query(port, question, lang, cancel).await else { continue };
+        if lang == own {
+            own_query = Some(q.clone());
+        }
         if lang == "en" {
             english = Some(q.clone());
         }
@@ -75,9 +84,22 @@ pub async fn web_look_up(
         let chosen = choose_titles(port, question, &titles, n, cancel).await;
         hits.extend(crate::websearch::pages(&chosen, lang).await);
     }
-    // Journal articles: searched in English (the language of nearly all of them).
+    // Wikidata: the subject's facts (dates, places, people, numbers…), named in the question's language.
+    if !cancel.load(Ordering::Relaxed) {
+        if let Some(q) = english.clone().or(own_query) {
+            shown("Wikidata", &q);
+            if let Some(h) = crate::wikidata::facts(&q, own).await {
+                let label = h.cite.title.clone();
+                if !removed.contains(&h.url) && !hits.iter().any(|x| x.url == h.url) && shares_words(&label, &format!("{q} {question}"), 1) {
+                    hits.push(h);
+                }
+            }
+        }
+    }
+    // Journal articles: searched in English (the language of nearly all of them), by topic
+    // ("caffeine sleep quality") rather than by a subject's name.
     if fit.research && !cancel.load(Ordering::Relaxed) {
-        if let Some(q) = english {
+        if let Some(q) = search_query(port, question, "en", cancel).await.or(english) {
             let mut found = Vec::new();
             if fit.medical {
                 shown("PubMed", &q);
@@ -135,14 +157,31 @@ async fn choose_titles(port: u16, question: &str, titles: &[String], n: usize, c
     out
 }
 
-/// `arabic`: the query in Arabic (for Arabic Wikipedia); else in English.
-pub async fn search_query(port: u16, question: &str, arabic: bool, cancel: &AtomicBool) -> Option<String> {
+/// The name of what a question is about ("Eiffel Tower"), as a Wikipedia article title in
+/// `lang`: Wikipedia and Wikidata find things by name, and "eiffel tower construction height"
+/// finds other towers.
+pub async fn subject_query(port: u16, question: &str, lang: &str, cancel: &AtomicBool) -> Option<String> {
+    let ask = vec![
+        json!({"role": "system", "content": "You name the subject of a request. Reply with the name only."}),
+        json!({"role": "user", "content": format!(
+            "Request: \"{}\"\n\nWhat is the main person, place, thing, event or idea it is about? Reply with its name only, \
+             as the title of its Wikipedia article in {} (1 to 5 words), without what is asked about it.",
+            crate::index::cut(question, 500), crate::websearch::language_name(lang))}),
+    ];
+    let a = chat::stream(port, &ask, None, false, cancel, |_, _| {}).await.ok()?;
+    let q = a.text.lines().map(str::trim).find(|l| !l.is_empty())?.trim_matches(['"', '“', '”', '«', '»', '\'', '.']).trim().to_string();
+    let q = without_drawing_words(&q);
+    (!q.is_empty() && q.chars().count() <= 80).then_some(q)
+}
+
+/// A search query in the language of the Wikipedia it is for (`lang`: "en", "ar", "fr"…).
+pub async fn search_query(port: u16, question: &str, lang: &str, cancel: &AtomicBool) -> Option<String> {
     let ask = vec![
         json!({"role": "system", "content": "You write search queries for Wikipedia. Reply with the query only."}),
         json!({"role": "user", "content": format!(
             "Request: \"{}\"\n\nWrite a Wikipedia search query of 2 to 6 words (the names of the people, places or things it is about) \
              to find the facts it needs, in {}.",
-            crate::index::cut(question, 500), if arabic { "Arabic" } else { "English" })}),
+            crate::index::cut(question, 500), crate::websearch::language_name(lang))}),
     ];
     let a = chat::stream(port, &ask, None, false, cancel, |_, _| {}).await.ok()?;
     let q = a.text.lines().map(str::trim).find(|l| !l.is_empty())?.trim_matches(['"', '“', '”', '«', '»', '\'', '.']).trim().to_string();
@@ -1803,5 +1842,27 @@ mod scenarios {
             engine.stop();
         });
         eprintln!("\nFailed: {failed:?}");
+    }
+}
+/// The look-up alone, without the model's "does it need facts?" decision:
+/// `PATOBOARD_MODEL_PATH=… PATOBOARD_Q="Quand la tour Eiffel…" cargo test real_look_up -- --ignored --nocapture`.
+#[cfg(test)]
+mod look_up_tests {
+    #[test]
+    #[ignore]
+    fn real_look_up() {
+        let home = std::path::PathBuf::from(std::env::var("HOME").unwrap());
+        let tmp = std::env::temp_dir().join("patoboard-agent-test");
+        let server = crate::engine::find(&tmp, &home).expect("a llama-server");
+        let model = std::path::PathBuf::from(std::env::var("PATOBOARD_MODEL_PATH").unwrap());
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            let mut engine = crate::engine::Engine::default();
+            let port = engine.ensure(&server.path, &model, 8192, &tmp.join("engine.log")).await.unwrap();
+            let c = std::sync::atomic::AtomicBool::new(false);
+            let q = std::env::var("PATOBOARD_Q").unwrap();
+            for h in super::web_look_up(port, &q, &[], &c, |s, q| eprintln!("  {s}: {q}")).await { eprintln!("  HIT {} {} {}", h.title, h.url, h.text.len()); }
+            engine.stop();
+        });
     }
 }
