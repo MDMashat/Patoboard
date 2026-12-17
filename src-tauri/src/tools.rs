@@ -904,13 +904,29 @@ pub fn check(name: &str, arguments: &str, board: &Board, files: &[crate::index::
             if out_nodes.is_empty() && arrows.is_empty() {
                 return Err("All of these shapes and arrows are already on the board. Add only what is new, connected to the shapes there.".into());
             }
-            // A database design: its tables are cards, not database cylinders.
+            // A database design: its tables are cards, not database cylinders; and a link table
+            // the model made up from the others' names ("Member Book Loan") and joined to
+            // nothing is left out.
             if arrows.iter().any(|a| a["style"].as_str().is_some_and(|s| s.starts_with("one-to") || s == "many-to-many")) {
                 for n in out_nodes.iter_mut() {
                     if n["kind"] == "cylinder" {
                         n["kind"] = json!("card");
                     }
                 }
+                let joined = |k: &str| arrows.iter().any(|a| a["from"]["key"].as_str() == Some(k) || a["to"]["key"].as_str() == Some(k));
+                let stem = |w: &str| w.to_lowercase().trim_end_matches('s').to_string();
+                let names: Vec<(String, Vec<String>)> = out_nodes.iter()
+                    .map(|n| (n["key"].as_str().unwrap_or("").to_string(), n["label"].as_str().unwrap_or("").split_whitespace().map(stem).collect()))
+                    .collect();
+                out_nodes.retain(|n| {
+                    let key = n["key"].as_str().unwrap_or("");
+                    if joined(key) {
+                        return true;
+                    }
+                    let words: Vec<String> = n["label"].as_str().unwrap_or("").split_whitespace().map(stem).collect();
+                    let from_others = words.iter().filter(|w| names.iter().any(|(k, ws)| k != key && ws.contains(w))).count();
+                    from_others < 2
+                });
             }
             // An org chart is not a process: no start and end ovals.
             let org_chart = people_as_boxes(&mut out_nodes);
@@ -1226,6 +1242,11 @@ mod kind_tests {
         assert_eq!(d["nodes"][1]["label"], "Loans");
         assert_eq!((d["nodes"][0]["kind"].as_str(), d["nodes"][1]["kind"].as_str()), (Some("card"), Some("card")));
         assert_eq!(d["arrows"][0]["style"], "one-to-many");
+        // A made-up link table joined to nothing is left out; a real lone table stays.
+        let d = check("add_diagram", r#"{"nodes":[{"key":"m","label":"Members"},{"key":"l","label":"Loans"},{"key":"x","label":"Member Book Loan"},{"key":"f","label":"Fines"}],
+            "arrows":[{"from":"m","to":"l","style":"one-to-many"}]}"#, &b, &[]).unwrap();
+        let labels: Vec<&str> = d["nodes"].as_array().unwrap().iter().map(|n| n["label"].as_str().unwrap()).collect();
+        assert_eq!(labels, ["Members", "Loans", "Fines"]);
     }
 
     #[test]

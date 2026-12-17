@@ -301,8 +301,8 @@ pub fn diagram_guide(question: &str) -> String {
         examples.push(r#"{"from":"orders","to":"queue","style":"dashed"}"#);
     }
     if any(&["entity", " er ", "erd", "database design", "schema", "table", "جدول", "جداول"]) {
-        kinds.push("card: a database table");
-        arrows.extend(["one-to-one", "one-to-many", "many-to-many"]);
+        kinds.push("card: a database table — one per table the request names, no extra link tables");
+        arrows.extend(["one-to-one", "one-to-many", "many-to-many — one arrow for EVERY relationship the request mentions, between the tables themselves"]);
         examples.push(r#"{"from":"members","to":"loans","style":"one-to-many"}"#);
     }
     if any(&["uml", "class", "inherit", "subclass", "kind of", "kinds of", "extends", "composition", "وراثة"]) {
@@ -354,7 +354,7 @@ async fn plan_diagram(port: u16, messages: &[Value], cancel: &AtomicBool) -> Opt
            yes-or-no question, and the options themselves when it is a choice (`: card` / `: cash`, not yes / no). \
            Each branch leads to that option's next real step (\"Pay by card\"), never to a shape named only after the option. \
            \"yes\" and \"no\" are only ever arrow labels, never shapes.\n\
-         Use 6 to 14 shapes for a process, more for a mind map. Every step belongs to the topic (no unrelated steps). \
+         Use 6 to 14 shapes for a process, more for a mind map; for a system, database or class diagram, exactly the parts the request names. Every step belongs to the topic (no unrelated steps). \
          List the shapes in the order things happen, starting with what the person who starts the process does first; \
          each step happens once (no second pass through the same steps).")}));
     let a = chat::stream(port, &ask, None, true, cancel, |_, _| {}).await.ok()?;
@@ -555,6 +555,22 @@ fn claims_a_run(text: &str) -> bool {
      "the script has been run", "executed the script", "تم تشغيل", "شغلت الكود", "شغّلت", "بعد تشغيل"]
         .iter()
         .any(|w| t.contains(w))
+}
+
+/// The answer as it streams, without a tool call the model is writing out as text (JSON with
+/// nodes, arrows or a tool name): the user sees the sentence before it, not the JSON. If it
+/// was a call, the app draws it when the answer ends.
+fn without_call(text: &str) -> String {
+    let start = [text.find("```"), text.find('{')].into_iter().flatten().min();
+    let Some(i) = start else { return text.to_string() };
+    let rest = &text[i..];
+    let keys = ["\"nodes\"", "\"arrows\"", "\"name\"", "\"arguments\"", "\"steps\"", "\"label\"", "\"key\""];
+    // Just started: too early to tell, so hold it back for a moment.
+    if rest.len() < 40 || keys.iter().any(|k| rest.contains(k)) {
+        text[..i].trim_end().to_string()
+    } else {
+        text.to_string()
+    }
 }
 
 /// A complete tool call written as text: `{"name": "add_diagram", "arguments": {…}}`.
@@ -760,7 +776,7 @@ pub async fn run<F: std::future::Future<Output = Value>>(
         let a = chat::stream_with(port, &messages, Some(&tool_list), forced, thinking && !editing, cancel, |r, t| {
             // A few updates a second is smooth enough and keeps the window light.
             if last.elapsed() >= Duration::from_millis(50) {
-                emit("ai-delta", json!({"reasoning": format!("{thought}{r}"), "text": join(t)}));
+                emit("ai-delta", json!({"reasoning": format!("{thought}{r}"), "text": join(&without_call(t))}));
                 last = Instant::now();
             }
         })
@@ -1316,6 +1332,8 @@ mod how_tests {
         let plain = super::diagram_guide("add a note about the budget");
         assert!(!plain.contains("Arrow styles") && plain.len() < 400, "{}", plain.len());
         assert!(super::diagram_guide("draw our 2027 roadmap").contains("\"step\"") );
+        assert_eq!(super::without_call("Here it is:\n```json\n{\"nodes\": [{\"key\": \"a\""), "Here it is:");
+        assert_eq!(super::without_call("Use {braces} in a sentence that is long enough to be read."), "Use {braces} in a sentence that is long enough to be read.");
         assert!(super::wants_look("make it hand-drawn") && !super::wants_look("add a Refunds step after Ship"));
         assert!(super::unrequested("set_color", "Add a Cancel order step from the decision").is_some());
         assert!(super::unrequested("set_kind", "Add a Cancel order step from the decision").is_some(), "names a decision, asks no reshaping");
@@ -1950,7 +1968,23 @@ mod scenarios {
                 nothing_extra(c)
             }}, String::new()),
             (Case { name: "library ER diagram", board: "", ask: "Draw the database design for a library as an entity-relationship diagram: tables for members, books, authors and loans. A member has many loans, a book has many loans, and books and authors are many-to-many.", check: |c, _| {
-                drawn(c, 4)?;
+                let l = drawn(c, 4)?;
+                if l.len() > 5 { return Err(format!("extra tables: {l:?}")); }
+                // No table joined to nothing.
+                let all_ends: Vec<String> = c.iter().flat_map(|x| x["arrows"].as_array().cloned().unwrap_or_default())
+                    .flat_map(|a| [a["from"]["key"].as_str().unwrap_or("").to_string(), a["to"]["key"].as_str().unwrap_or("").to_string()]).collect();
+                if let Some(n) = c.iter().flat_map(|x| x["nodes"].as_array().cloned().unwrap_or_default()).find(|n| !all_ends.contains(&n["key"].as_str().unwrap_or("").to_string())) {
+                    return Err(format!("a table joined to nothing: {}", n["label"]));
+                }
+                // Every table takes part in a relationship.
+                let ends: Vec<String> = c.iter().flat_map(|x| x["arrows"].as_array().cloned().unwrap_or_default())
+                    .flat_map(|a| [a["from"]["key"].as_str().unwrap_or("").to_lowercase(), a["to"]["key"].as_str().unwrap_or("").to_lowercase()]).collect();
+                let keys: Vec<(String, String)> = c.iter().flat_map(|x| x["nodes"].as_array().cloned().unwrap_or_default())
+                    .map(|n| (n["key"].as_str().unwrap_or("").to_lowercase(), n["label"].as_str().unwrap_or("").to_lowercase())).collect();
+                for t in ["member", "book", "author", "loan"] {
+                    let Some((k, _)) = keys.iter().find(|(_, lab)| lab.contains(t)) else { return Err(format!("no {t} table")); };
+                    if !ends.contains(k) { return Err(format!("the {t} table has no relationship")); }
+                }
                 let s = arrow_styles(c);
                 let one_many = s.iter().filter(|x| *x == "one-to-many").count();
                 if one_many < 2 { return Err(format!("relations not drawn as one-to-many: {s:?}")); }
@@ -1985,7 +2019,8 @@ mod scenarios {
                 let l = drawn(c, 4)?;
                 if l.iter().any(|x| x.chars().any(|ch| ch.is_ascii_alphabetic())) { return Err(format!("English labels: {l:?}")); }
                 expect_kind(c, &["المريض"], &["person"])?;
-                expect_kind(c, &["قاعدة"], &["cylinder"])?;
+                // The database: "قاعدة البيانات", or named after what it keeps ("المواعيد").
+                if !kinds_of(c).iter().any(|(_, k)| k == "cylinder") { return Err(format!("no database cylinder: {:?}", kinds_of(c))); }
                 expect_kind(c, &["الرسائل", "رسائل"], &["cloud", "cube", "rounded", "rectangle"])?;
                 Ok(())
             }}, String::new()),
@@ -2063,6 +2098,13 @@ mod scenarios {
                 if !kinds.is_empty() { eprintln!("    kinds: {kinds:?}"); }
                 eprintln!("    answer: {}", text.replace('\n', " ").chars().take(300).collect::<String>());
                 if verdict.is_err() { failed.push(case.name); }
+                // PATOBOARD_DUMP=<folder>: the calls of each scenario, to replay on a real board.
+                if let Ok(dir) = std::env::var("PATOBOARD_DUMP") {
+                    let _ = std::fs::create_dir_all(&dir);
+                    let file = std::path::Path::new(&dir).join(format!("{:02}.json", n + 1));
+                    let _ = std::fs::write(file, json!({"name": case.name, "ask": case.ask, "board": case.board,
+                        "pass": verdict.is_ok(), "calls": seen}).to_string());
+                }
             }
             engine.stop();
         });

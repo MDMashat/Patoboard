@@ -1012,7 +1012,7 @@ const KIND = {
   triangle: { w: 100, h: 90, style: 'triangle;whiteSpace=wrap;html=1;direction=north;' },
   hexagon: { w: 140, h: 80, style: 'shape=hexagon;perimeter=hexagonPerimeter2;whiteSpace=wrap;html=1;size=0.2;' },
   cylinder: { w: 80, h: 100, style: 'shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=12;' },
-  cloud: { w: 150, h: 90, style: 'ellipse;shape=cloud;whiteSpace=wrap;html=1;' },
+  cloud: { w: 150, h: 90, style: 'ellipse;shape=cloud;whiteSpace=wrap;html=1;spacingLeft=30;spacingRight=30;spacingTop=8;' },
   parallelogram: { w: 150, h: 60, style: 'shape=parallelogram;perimeter=parallelogramPerimeter;whiteSpace=wrap;html=1;size=0.15;' },
   document: { w: 140, h: 80, style: 'shape=document;whiteSpace=wrap;html=1;boundedLbl=1;size=0.2;' },
   person: { w: 40, h: 70, style: 'shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;html=1;outlineConnect=0;' },
@@ -1391,13 +1391,29 @@ export async function applyEdits(calls, { speed = 'normal', onStep = () => {}, f
             const set = new Set(members);
             const nodes = call.nodes.filter((n) => set.has(n.key));
             const arrows = call.arrows.filter((a) => set.has(a.from.key) && set.has(a.to.key));
-            const pos = (await elkLayout(nodes, arrows, call.layout, W, H)) || layoutDiagram(nodes, arrows, call.layout, W, H);
+            // A parent class goes above its children: inheritance arrows (child → parent) are laid
+            // out the other way round, and their routes turned back.
+            // An arrow that closes a loop (an SMS back to the patient who started it all) is laid
+            // out backwards too, so the chain starts where it should.
+            const nk = (e) => e.key ?? e.id;
+            const out = new Map();
+            const reaches = (from, to, seen = new Set()) => from === to || (!seen.has(from) && (seen.add(from), (out.get(from) || []).some((n) => reaches(n, to, seen))));
+            const laid = arrows.map((a) => {
+              const back = a.style === 'inherits' || reaches(nk(a.to), nk(a.from));
+              const l = back ? { ...a, from: a.to, to: a.from, orig: a } : a;
+              (out.get(nk(l.from)) || out.set(nk(l.from), []).get(nk(l.from))).push(nk(l.to));
+              return l;
+            });
+            const pos = (await elkLayout(nodes, laid, call.layout, W, H)) || layoutDiagram(nodes, laid, call.layout, W, H);
             const base = anchor ? get(anchor) : (call.near ? get(call.near) : null);
             let at;
             if (base) at = spotNear(base, call.layout === 'right' ? 'right' : 'below', pos.width, pos.height, null);
             else { const v = visibleArea(); at = freeSpot(Math.round(v.x + v.width / 2 - pos.width / 2), Math.round(v.y + 40), pos.width, pos.height); }
             // The arrows' routes, on the board.
-            for (const [a, pts] of pos.routes || []) routed.set(a, pts.map((p) => ({ x: at.x + p.x, y: at.y + p.y })));
+            for (const [a, pts] of pos.routes || []) {
+              const onBoard = pts.map((p) => ({ x: at.x + p.x, y: at.y + p.y }));
+              if (a.orig) routed.set(a.orig, onBoard.reverse()); else routed.set(a, onBoard);
+            }
             for (const n of pos.order) {
               if (stopRequested && made.length) break; // a Stop keeps what is drawn so far
               const p = pos.at[n.key];
@@ -1414,7 +1430,9 @@ export async function applyEdits(calls, { speed = 'normal', onStep = () => {}, f
               // Shapes with their own proportions (a person, a circle, a cylinder) keep them,
               // centred in their place in the layout; the others fill it.
               const own = ['person', 'circle', 'cylinder', 'star', 'multi_document', 'folder', 'callout'].includes(n.kind);
-              const w = own ? Math.min(W, kind.w) : W, h = own ? Math.min(H + 30, kind.h) : H;
+              let w = own ? Math.min(W, kind.w) : W, h = own ? Math.min(H + 30, kind.h) : H;
+              // A cloud's text sits in its middle: a little bigger, so a long label stays inside.
+              if (n.kind === 'cloud') { w = W + 30; h = H + 28; }
               const cell = graph.insertVertex(parent, null, '', x + (W - w) / 2, y + (H - h) / 2, w, h, style);
               keys[n.key] = cell.id;
               made.push(cell.id);
