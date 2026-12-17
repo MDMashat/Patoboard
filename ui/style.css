@@ -572,19 +572,35 @@ button.cpill:hover { color: var(--text); }
 .newboard-body .text-input { flex: none; height: 34px; }
 
 /* ---- ⌘K command menu ---- */
-.palette-back { position: fixed; inset: 0; z-index: 40; display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh; background: rgba(20, 20, 19, 0.18); }
-.palette { width: min(620px, calc(100% - 40px)); max-height: 66vh; display: flex; flex-direction: column; border-radius: 16px; overflow: hidden; background: var(--glass); }
-.palette-input { height: 52px; padding: 0 18px; border: 0; border-bottom: 1px solid var(--glass-line); background: transparent; font-size: 16px; outline: none; }
-.palette-list { overflow-y: auto; padding: 6px; }
-.palette-group { padding: 8px 10px 4px; font-size: 11px; font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
-.palette-item { width: 100%; min-height: 34px; display: flex; align-items: center; gap: 10px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; cursor: pointer; text-align: start; }
+.palette-back { position: fixed; inset: 0; z-index: 40; display: flex; justify-content: center; align-items: flex-start; padding-top: 11vh; background: rgba(20, 20, 19, 0.22); -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px); }
+.palette { width: min(600px, calc(100% - 40px)); max-height: min(520px, 72vh); display: flex; flex-direction: column; border-radius: 16px; overflow: hidden; background: var(--glass); box-shadow: 0 24px 60px rgba(0,0,0,0.22), 0 0 0 1px var(--glass-line); }
+/* The search row never shrinks, however long the list is. */
+.palette-head { flex: none; height: 54px; display: flex; align-items: center; gap: 10px; padding: 0 12px 0 16px; border-bottom: 1px solid var(--glass-line); }
+.palette-search { display: grid; place-items: center; color: var(--muted); flex: none; }
+.palette-search svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.palette-input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 15.5px; outline: none; }
+.palette-input::placeholder { color: var(--muted); }
+.palette-esc { flex: none; height: 22px; padding: 0 7px; border: 1px solid var(--glass-line); border-radius: 6px; background: var(--chip); color: var(--text-2); font: 600 10.5px/1 inherit; cursor: pointer; }
+.palette-esc:hover { color: var(--text); }
+.palette-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 6px 8px 8px; }
+.palette-group { padding: 10px 10px 5px; font-size: 11px; font-weight: 600; color: var(--muted); }
+.palette-item { width: 100%; min-height: 38px; display: flex; align-items: center; gap: 11px; padding: 0 10px; border: 0; border-radius: 9px; background: transparent; color: var(--text); font: inherit; font-size: 13.5px; cursor: pointer; text-align: start; }
 .palette-item[aria-selected="true"] { background: var(--sel); }
-.palette-ic { width: 16px; height: 16px; flex: none; display: grid; place-items: center; color: var(--muted); }
-.palette-ic svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.palette-ic.ai { color: var(--accent); }
+.palette-ic { width: 26px; height: 26px; flex: none; display: grid; place-items: center; border-radius: 7px; background: var(--chip); color: var(--text-2); }
+.palette-item[aria-selected="true"] .palette-ic { background: var(--panel); color: var(--text); }
+.palette-ic svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.palette-ic.ai, .palette-item[aria-selected="true"] .palette-ic.ai { color: var(--accent); }
 .palette-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.palette-hint { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
-.palette-empty { padding: 16px; color: var(--muted); text-align: center; }
+.palette-hint { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+.palette-keys { flex: none; display: inline-flex; gap: 3px; direction: ltr; }
+.palette kbd { min-width: 20px; height: 20px; padding: 0 5px; display: inline-grid; place-items: center; border: 1px solid var(--glass-line); border-bottom-width: 2px; border-radius: 5px; background: var(--panel); color: var(--text-2); font: 600 10.5px/1 inherit; }
+.palette-empty { padding: 28px 16px; color: var(--muted); text-align: center; }
+/* Keys to use, and the AI one question away. */
+.palette-foot { flex: none; display: flex; align-items: center; gap: 14px; padding: 8px 14px; border-top: 1px solid var(--glass-line); color: var(--muted); font-size: 11.5px; }
+.palette-foot > span { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
+.palette-foot-ask { margin-inline-start: auto; gap: 6px !important; overflow: hidden; text-overflow: ellipsis; }
+.palette-duck { display: grid; place-items: center; color: var(--accent); }
+.palette-duck svg { width: 14px; height: 14px; }
 
 /* ---- Arabic: right to left ----
    Panels, islands and menus use direction-aware properties, so the projects panel moves to

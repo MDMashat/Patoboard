@@ -51,10 +51,20 @@ export function open() {
 
 export function close() { if (back) back.hidden = true; }
 
+const SEARCH = '<circle cx="11" cy="11" r="6.5"></circle><path d="M16 16l4.5 4.5"></path>';
+const key = (k) => el('kbd', {}, k);
+
 function build() {
   const input = el('input', { class: 'palette-input', 'aria-label': t('Command menu'), autocomplete: 'off', spellcheck: 'false' });
   const list = el('div', { class: 'palette-list', role: 'listbox' });
-  const box = el('div', { class: 'palette glass', role: 'dialog', 'aria-modal': 'true' }, input, list);
+  const head = el('div', { class: 'palette-head' },
+    el('span', { class: 'palette-search' }, icon(SEARCH)), input,
+    el('button', { type: 'button', class: 'palette-esc', title: t('Close'), onclick: () => close() }, 'esc'));
+  const foot = el('div', { class: 'palette-foot' },
+    el('span', {}, key('↑'), key('↓'), ' ', t('to move')),
+    el('span', {}, key('↵'), ' ', t('to open')),
+    el('span', { class: 'palette-foot-ask' }, el('span', { class: 'palette-duck' }, icon(DUCK)), t('Type a question to ask Pato')));
+  const box = el('div', { class: 'palette glass', role: 'dialog', 'aria-modal': 'true' }, head, list, foot);
   back = el('div', { class: 'palette-back', hidden: true, onmousedown: (e) => { if (e.target === back) close(); } }, box);
   document.body.append(back);
   input.addEventListener('input', () => filter(input.value));
@@ -104,11 +114,19 @@ function paint() {
       onmousemove: () => { if (active !== i) { active = i; paint(); } },
       onclick: () => choose(it) },
     el('span', { class: 'palette-ic' + (it.ask ? ' ai' : '') }, it.icon ? icon(it.icon) : null),
-    el('span', { class: 'palette-label', dir: 'auto' }, it.label),
-    it.hint ? el('span', { class: 'palette-hint' }, it.hint) : null));
+    // <bdi>: an English name in the Arabic layout stays next to its icon, in its own direction.
+    el('span', { class: 'palette-label' }, el('bdi', {}, it.label)),
+    hintOf(it.hint)));
   });
   list.replaceChildren(...rows);
   list.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+}
+
+/** A shortcut ("⇧⌘N") as key chips; any other hint ("on this board") as quiet text. */
+function hintOf(hint) {
+  if (!hint) return null;
+  if (/^[⌘⇧⌥⌃]+.{1,3}$/.test(hint)) return el('span', { class: 'palette-keys' }, ...[...hint].map(key));
+  return el('span', { class: 'palette-hint' }, hint);
 }
 
 function choose(it) {
