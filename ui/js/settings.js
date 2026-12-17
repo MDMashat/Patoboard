@@ -419,51 +419,61 @@ async function checkUpdate() {
   render();
 }
 
-function updateRow() {
-  let text = t('Check whether a newer version is on GitHub.'), action = el('button', { class: 'ghost-btn small', onclick: checkUpdate }, t('Check for updates'));
-  if (update?.state === 'checking') { text = t('Checking…'); action = null; }
-  else if (update?.state === 'error') {
-    text = /UPDATE_OFFLINE/.test(update.error) ? t('Can’t reach GitHub. Check your internet connection and try again.')
+/** The update line under the buttons: what the last check found. */
+function updateStatus() {
+  if (update?.state === 'checking') return el('p', { class: 'about-status' }, el('span', { class: 'about-spin' }), t('Checking…'));
+  if (update?.state === 'error') {
+    const text = /UPDATE_OFFLINE/.test(update.error) ? t('Can’t reach GitHub. Check your internet connection and try again.')
       : /UPDATE_BUSY/.test(update.error) ? t('GitHub isn’t answering right now. Try again in a few minutes.')
       : update.error;
+    return el('p', { class: 'about-status warn' }, text);
   }
-  else if (update?.state === 'done' && update.info.newer) {
-    text = t('Version {v} is available. Download it, quit Patoboard and replace the app; your projects stay as they are.', { v: update.info.latest });
-    action = el('button', { class: 'primary small', onclick: () => invoke('open_url', { url: update.info.url }).catch(() => {}) }, t('Download {v}', { v: update.info.latest }));
-  } else if (update?.state === 'done') text = t('Patoboard is up to date.');
-  return el('div', { class: 'set-row' },
-    el('div', { class: 'grow' }, el('strong', {}, t('Updates')), el('div', { class: 'muted small wrap' }, text)), action);
+  if (update?.state === 'done' && update.info.newer) {
+    return el('p', { class: 'about-status new' }, t('Version {v} is available. Download it, quit Patoboard and replace the app; your projects stay as they are.', { v: update.info.latest }));
+  }
+  if (update?.state === 'done') return el('p', { class: 'about-status ok' }, '✓ ', t('Patoboard is up to date.'));
+  return null;
 }
 
 function aboutTab() {
   if (!appVersion) invoke('app_version').then((v) => { appVersion = v; render(); }).catch(() => {});
-  const credit = (name, what, license) => el('div', { class: 'set-row' },
-    el('div', { class: 'grow' }, el('strong', {}, name), el('div', { class: 'muted small' }, t(what))), el('span', { class: 'pill' }, license));
+  const newer = update?.state === 'done' && update.info.newer;
+  const card = (name, what, license) => el('div', { class: 'about-card' },
+    el('div', { class: 'about-card-top' }, el('strong', {}, name), el('span', { class: 'pill' }, license)),
+    el('div', { class: 'muted small' }, t(what)));
   return [
-    el('section', { class: 'set-section about' },
-      el('div', { class: 'about-head' }, el('span', { class: 'duck big-duck', 'aria-hidden': 'true' }),
-        el('div', { class: 'grow' }, el('h2', {}, t('Patoboard')), el('div', { class: 'muted small' }, t('Version {v} · Your ideas, a whiteboard and an AI, all on your computer.', { v: appVersion || '…' }))),
+    el('section', { class: 'about-hero' },
+      // The duck swims (it bobs, flicks its tail and blinks); still with Reduce Motion.
+      el('div', { class: 'about-logo', 'aria-hidden': 'true' }, el('span', { class: 'duck about-duck' })),
+      el('h2', {}, t('Patoboard')),
+      el('p', { class: 'about-tagline' }, t('Your ideas, a whiteboard and an AI, all on your computer.')),
+      el('span', { class: 'pill about-version' }, t('Version {v}', { v: appVersion || '…' })),
+      el('div', { class: 'about-actions' },
         el('button', { class: 'ghost-btn small gh-btn', title: REPO_URL, onclick: () => invoke('open_url', { url: REPO_URL }).catch(() => {}) },
-          icon(GITHUB), t('GitHub'))),
-      updateRow(),
-    ),
-    el('section', { class: 'set-section' },
-      el('h3', {}, t('Built with open-source software')),
-      el('div', { class: 'set-list' },
-        credit('draw.io', 'The whiteboard editor', 'Apache-2.0'),
-        credit('Atomic Chat', 'Its AI engine and models, when already on your computer', 'Apache-2.0'),
-        credit('llama.cpp', 'Runs the AI models', 'MIT'),
-        credit('whisper.cpp', 'Speech to text', 'MIT'),
-        credit('Qwen', 'The default AI models', 'Apache-2.0'),
-        credit('Tauri', 'The app framework', 'MIT / Apache-2.0'),
-        credit('Material Design Icons', 'The Patoboard duck (by Pictogrammers)', 'Apache-2.0'))),
-    el('section', { class: 'set-section' },
-      el('h3', {}, t('Sources the AI can look facts up in')),
-      el('div', { class: 'set-list' },
-        credit('Wikipedia', 'Encyclopedia articles, in English and in the question’s language', 'CC BY-SA'),
-        credit('PubMed', 'Medical journal articles (US National Library of Medicine)', 'NCBI'),
-        credit('OpenAlex', 'Peer-reviewed journal articles', 'CC0'),
-        credit('Wikidata', 'Facts about people, places, things and events: dates, numbers and how they are linked', 'CC0'))),
+          icon(GITHUB), t('GitHub')),
+        newer
+          ? el('button', { class: 'primary small', onclick: () => invoke('open_url', { url: update.info.url }).catch(() => {}) }, t('Download {v}', { v: update.info.latest }))
+          : el('button', { class: 'ghost-btn small', disabled: update?.state === 'checking', onclick: checkUpdate }, t('Check for updates'))),
+      updateStatus(),
+      el('p', { class: 'about-made' }, t('Made by Mouhamad D. Mashat with Claude Code'), ' · ', t('Apache-2.0 licence'))),
+    el('section', { class: 'about-group' },
+      el('h3', {}, t('Built with')),
+      el('div', { class: 'about-grid' },
+        card('draw.io', 'The whiteboard editor', 'Apache-2.0'),
+        card('llama.cpp', 'Runs the AI models', 'MIT'),
+        card('Qwen', 'The default AI models', 'Apache-2.0'),
+        card('whisper.cpp', 'Speech to text', 'MIT'),
+        card('Tauri', 'The app framework', 'MIT / Apache-2.0'),
+        card('ELK', 'Lays out the AI’s diagrams', 'EPL-2.0'),
+        card('Material Design Icons', 'The Patoboard duck (by Pictogrammers)', 'Apache-2.0'),
+        card('Atomic Chat', 'Its AI engine and models, when already on your computer', 'Apache-2.0'))),
+    el('section', { class: 'about-group' },
+      el('h3', {}, t('Fact sources')),
+      el('div', { class: 'about-grid' },
+        card('Wikipedia', 'Encyclopedia articles, in English and in the question’s language', 'CC BY-SA'),
+        card('Wikidata', 'Facts about people, places, things and events: dates, numbers and how they are linked', 'CC0'),
+        card('PubMed', 'Medical journal articles (US National Library of Medicine)', 'NCBI'),
+        card('OpenAlex', 'Peer-reviewed journal articles', 'CC0'))),
   ];
 }
 
