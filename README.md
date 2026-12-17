@@ -14,8 +14,15 @@ fetched.)
 
 ![Patoboard: the AI drew a café ordering flow, then added a payment check when asked](docs/screenshot.jpg)
 
-**Status:** early (version 0.1.0). Used day to day on macOS. Linux and Windows support is in the
-code but not finished: their automatic builds are paused for now. Expect rough edges.
+**Status:** early (version 0.2.0). Used day to day on macOS; Linux and Windows builds are new,
+so expect rough edges there.
+
+## Download
+
+Get the installer for your computer from [Releases](https://github.com/MDMashat/Patoboard/releases):
+a `.dmg` for macOS (Apple silicon), an `.msi` or `-setup.exe` for Windows, and an `.AppImage`,
+`.deb` or `.rpm` for Linux. The macOS app is not signed yet, so the first time, right-click it and
+choose **Open**. Settings → About tells you when a newer version is out.
 
 ## What it does
 

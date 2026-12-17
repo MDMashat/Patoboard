@@ -935,7 +935,8 @@ pub fn run() {
                     api.prevent_exit();
                     request_quit(app);
                 }
-                // A click on the Dock icon brings the window back.
+                // A click on the Dock icon brings the window back (the Dock is macOS only).
+                #[cfg(target_os = "macos")]
                 tauri::RunEvent::Reopen { .. } => show_main(app),
                 _ => {}
             }
