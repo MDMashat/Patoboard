@@ -29,6 +29,9 @@
   /* Selection and focus: neutral ink. */
   --sel: rgba(40, 30, 10, 0.075);
   --sel-line: #4F4C46;
+  /* Fields: the border on hover, and the soft ring around the one being typed in. */
+  --line-hover: rgba(40, 30, 10, 0.3);
+  --focus-ring: rgba(31, 30, 28, 0.13);
   --ink: #1F1E1C;
   --ink-fg: #FFFFFF;
   --ok: #2F9E6B;
@@ -48,6 +51,8 @@
   --panel-2: #222225;
   --line: rgba(255, 255, 255, 0.08);
   --line-strong: rgba(255, 255, 255, 0.15);
+  --line-hover: rgba(255, 255, 255, 0.3);
+  --focus-ring: rgba(237, 235, 231, 0.2);
   --text: #EDEBE7;
   --text-2: #C2BFB9;
   --muted: #8D8A85;
@@ -537,7 +542,6 @@ button.cpill:hover { color: var(--text); }
 .set-row.chosen { background: var(--sel); }
 .set-row.check { align-items: flex-start; cursor: pointer; }
 .set-row.end { justify-content: flex-end; }
-.set-row select { border: 1px solid var(--line-strong); border-radius: 6px; background: var(--panel); padding: 4px 6px; }
 .ok-dot { width: 8px; height: 8px; border-radius: 50%; background: #1f8a70; flex-shrink: 0; }
 .catalog { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
 .card { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
@@ -568,8 +572,13 @@ button.cpill:hover { color: var(--text); }
 .option[aria-checked="true"] { border-color: var(--sel-line); background: var(--sel); }
 .option .grow > .small { white-space: normal; }
 .option strong { display: flex; align-items: center; gap: 8px; }
-.radio { width: 16px; height: 16px; margin-top: 2px; flex-shrink: 0; border-radius: 50%; border: 1.5px solid var(--line-strong); }
-.option[aria-checked="true"] .radio { border: 5px solid var(--ink); }
+/* Drawn radio buttons (first run, model choice): the same as input[type="radio"]. */
+.radio { width: 16px; height: 16px; margin-top: 2px; flex-shrink: 0; border-radius: 50%; border: 1.5px solid var(--line-hover);
+  background: var(--panel); display: grid; place-content: center; transition: border-color 0.12s; }
+.radio::after { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); transform: scale(0); transition: transform 0.12s; }
+.option:hover .radio { border-color: var(--accent); }
+.option[aria-checked="true"] .radio { border-color: var(--accent); }
+.option[aria-checked="true"] .radio::after { transform: scale(1); }
 
 /* ---- syntax highlighting (code previews and code in answers) ---- */
 .hl-c { color: #8E8A83; font-style: italic; }
@@ -748,7 +757,7 @@ button.cpill:hover { color: var(--text); }
 .fmt-input { width: 46px; height: 28px; border: 1px solid var(--glass-line); border-radius: 8px; background: var(--panel); text-align: center;
   font-size: 12.5px; font-variant-numeric: tabular-nums; -moz-appearance: textfield; }
 .fmt-input::-webkit-inner-spin-button, .fmt-input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
-.fmt-range { width: 120px; accent-color: var(--accent); }
+.fmt-range { width: 120px; }
 .fmt-fold > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; user-select: none; }
 .fmt-fold > summary::-webkit-details-marker { display: none; }
 .fmt-fold > summary::after { content: ''; width: 7px; height: 7px; border-right: 1.6px solid var(--muted); border-bottom: 1.6px solid var(--muted);
@@ -782,7 +791,6 @@ button.cpill:hover { color: var(--text); }
 :root[data-theme="dark"] ::-webkit-scrollbar-thumb { background-color: rgba(255,255,255,.16); }
 
 /* Native radios and checkboxes in Patoboard's ink, not the system blue. */
-input[type="radio"], input[type="checkbox"] { accent-color: var(--ink); }
 
 /* The AI's Stop on its cursor, while it edits. */
 .ai-cursor-stop { display: none; pointer-events: auto; height: 22px; padding: 0 8px 0 6px; border: 0; border-radius: 999px; background: var(--panel); color: var(--text);
@@ -1126,3 +1134,56 @@ input, textarea, [contenteditable="true"], [contenteditable=""],
 .pb-select-menu { z-index: 1000; overflow-y: auto; max-width: 340px; }
 .pb-select-menu button[aria-selected="true"] { font-weight: 600; }
 .set-row .pb-select { flex: none; }
+
+
+/* ---- Controls: one look for every field, checkbox, radio button and slider, in both themes ---- */
+.text-input, .row-input, .tab-input, .text-area, .fmt-input, .pb-select-btn {
+  border: 1px solid var(--line-strong); border-radius: 8px; background: var(--panel); color: var(--text);
+  outline: none; transition: border-color 0.12s, box-shadow 0.12s;
+}
+.text-input:hover, .row-input:hover, .tab-input:hover, .text-area:hover, .fmt-input:hover, .pb-select-btn:hover:not(:disabled) { border-color: var(--line-hover); }
+.text-input:focus, .row-input:focus, .tab-input:focus, .text-area:focus, .fmt-input:focus,
+.pb-select-btn:focus-visible, .pb-select-btn[aria-expanded="true"] { border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus-ring); outline: none; }
+.text-input::placeholder, .row-input::placeholder, .text-area::placeholder, .tab-input::placeholder { color: var(--muted); }
+.pb-select-btn:hover:not(:disabled) { background: var(--panel); }
+
+input[type="checkbox"], input[type="radio"] {
+  -webkit-appearance: none; appearance: none; flex: none; width: 16px; height: 16px; margin: 0;
+  display: inline-grid; place-content: center; vertical-align: -3px;
+  border: 1.5px solid var(--line-hover); border-radius: 5px; background: var(--panel);
+  cursor: pointer; transition: background-color 0.12s, border-color 0.12s, box-shadow 0.12s;
+}
+input[type="radio"] { border-radius: 50%; }
+input[type="checkbox"]:hover:not(:disabled), input[type="radio"]:hover:not(:disabled) { border-color: var(--accent); }
+input[type="checkbox"]::after, input[type="radio"]::after { content: ''; transform: scale(0); transition: transform 0.12s; }
+/* The tick takes the colour that reads on the accent (white on ink, ink on light). */
+input[type="checkbox"]::after {
+  width: 10px; height: 10px; background: var(--accent-fg);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 6.2l2.4 2.4 4.6-5' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 6.2l2.4 2.4 4.6-5' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+input[type="checkbox"]:checked { background: var(--accent); border-color: var(--accent); }
+input[type="radio"]::after { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+input[type="radio"]:checked { border-color: var(--accent); }
+input[type="checkbox"]:checked::after, input[type="radio"]:checked::after { transform: scale(1); }
+input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus-ring); border-color: var(--accent); }
+input[type="checkbox"]:disabled, input[type="radio"]:disabled { opacity: 0.45; cursor: default; }
+
+/* Sliders: a thin track filled with ink up to the value (--pct, set by the code), a round handle. */
+input[type="range"] { -webkit-appearance: none; appearance: none; height: 20px; background: transparent; cursor: pointer; margin: 0; accent-color: auto; }
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px; border-radius: 999px;
+  background: linear-gradient(to right, var(--accent) var(--pct, 100%), var(--line-strong) var(--pct, 100%));
+}
+[dir="rtl"] input[type="range"]::-webkit-slider-runnable-track {
+  background: linear-gradient(to left, var(--accent) var(--pct, 100%), var(--line-strong) var(--pct, 100%));
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 16px; height: 16px; margin-top: -6px; border-radius: 50%;
+  background: var(--panel); border: 1.5px solid var(--accent); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+}
+input[type="range"]:focus-visible { outline: none; }
+input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px var(--focus-ring); }
+
+/* Keyboard focus on buttons, tabs and folds: the same ink ring everywhere. */
+:where(button, [role="tab"], [role="radio"], summary, a, .swatch):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

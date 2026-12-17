@@ -96,7 +96,9 @@ function stepper(label, value, { min = 0, max = 100, step = 1, onPick }) {
 function slider(label, value, onPick) {
   const out = el('span', { class: 'fmt-num' }, `${value}%`);
   const input = el('input', { type: 'range', class: 'fmt-range', min: 0, max: 100, step: 5, value: String(value), 'aria-label': t(label),
-    oninput: (e) => { out.textContent = `${e.target.value}%`; }, onchange: (e) => onPick(Number(e.target.value)) });
+    style: `--pct:${value}%`,
+    oninput: (e) => { out.textContent = `${e.target.value}%`; e.target.style.setProperty('--pct', `${e.target.value}%`); },
+    onchange: (e) => onPick(Number(e.target.value)) });
   return row(label, group(input, out));
 }
 
