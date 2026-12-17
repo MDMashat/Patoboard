@@ -45,7 +45,24 @@ function setStatus(text, { state: isState = false } = {}) {
   s.textContent = text;
   s.title = text;
   s.classList.toggle('busy', /…$/.test(text));
+  fitStatus();
 }
+
+/** The status text takes only the room left before the centred tools bar (cut with "…", the
+ *  full text on hover); with almost no room it is hidden rather than run under the tools. */
+function fitStatus() {
+  const s = $('status'), island = $('undo-island'), tools = $('tools');
+  if (!s || !island || !tools) return;
+  s.style.maxWidth = '';
+  const rtl = document.documentElement.dir === 'rtl';
+  const isl = island.getBoundingClientRect(), tr = tools.getBoundingClientRect();
+  const room = rtl ? isl.right - tr.right : tr.left - isl.left;
+  const others = isl.width - s.getBoundingClientRect().width;
+  const w = Math.floor(room - others - 14);
+  s.style.maxWidth = `${Math.max(0, w)}px`;
+  s.style.display = w < 48 ? 'none' : '';
+}
+window.addEventListener('resize', () => fitStatus());
 
 /** A small text box floating above `anchor`; resolves to the text, or null when cancelled. */
 function askText(anchor, placeholder) {
@@ -404,7 +421,8 @@ function linkItems() {
   if (!shape) return [{ sep: true }, { label: t('Select a shape to link it to a board'), disabled: true, run() {} }];
   const name = shape.label ? `“${shape.label.slice(0, 24)}${shape.label.length > 24 ? '…' : ''}”` : t('the shape');
   const items = [{ sep: true }, { head: t('Link {name}', { name }) }];
-  items.push({ label: t('Open as a new board'), hint: t('linked'), run: () => expandShape(shape) });
+  // Every row of this section has the tick column, so their names line up.
+  items.push({ label: t('Open as a new board'), hint: t('linked'), checked: false, run: () => expandShape(shape) });
   for (const b of state.open.boards) {
     if (b.id === state.boardId) continue;
     items.push({ label: t('To “{name}”', { name: b.title }), checked: shape.board === b.id, run: () => { board.linkShape(shape.id, b.id); setStatus(t('Linked to “{name}”', { name: b.title })); } });
@@ -620,6 +638,8 @@ function renderPanels() {
   // The projects panel is on the left, unless the layout is mirrored (Arabic, or the chat moved).
   const flip = mirrored();
   board.setInsets({ left: flip ? endW : startW, right: flip ? startW : endW });
+  // After the panels' slide, the room beside the tools bar is known.
+  setTimeout(fitStatus, 260);
 }
 
 // ----- the chat panel on either side (drag its grip across, or ⌘K → Move the chat) -----

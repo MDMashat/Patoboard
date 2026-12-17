@@ -627,6 +627,12 @@ fn set_ref_removed(state: tauri::State<AppState>, board: String, url: String, re
     state.inner.lock().unwrap().current()?.set_ref_removed(&format!("board-{board}"), &url, removed).map_err(err)
 }
 
+/// Deletes messages from a session (a question and its answer, say).
+#[tauri::command]
+fn delete_messages(state: tauri::State<AppState>, id: String, start: usize, count: usize) -> CmdResult<Session> {
+    state.inner.lock().unwrap().current()?.delete_messages(&id, start, count).map_err(err)
+}
+
 /// A board's conversation (each board has its own).
 #[tauri::command]
 fn board_conversation(state: tauri::State<AppState>, board: String) -> CmdResult<Session> {
@@ -914,6 +920,7 @@ pub fn run() {
             list_sessions,
             new_topic,
             board_conversation,
+            delete_messages,
             app_version,
             write_code_file,
             run_code_file,

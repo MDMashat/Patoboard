@@ -21,12 +21,21 @@ const NAMES = {
   green: 'Green', gray: 'Gray', dark: 'Dark', none: 'None',
 };
 
-const same = (a, b) => (a || '').toLowerCase() === (b || '').toLowerCase();
+// A shape without a colour of its own shows the defaults (white fill, black line and text), and
+// the editor's black (#000000) is the palette's black: so the swatch in use is always marked.
+const norm = (c, fallback) => {
+  let v = (c == null || c === '' || c === 'default' ? fallback : c).toLowerCase();
+  // The editor's own defaults come as "light-dark(#ffffff, …)": the light colour is the one.
+  const ld = /^light-dark\(\s*([^,]+),/.exec(v);
+  if (ld) v = ld[1].trim();
+  return v === '#000000' || v === 'black' ? '#1f1e1c' : v === 'white' ? '#ffffff' : v;
+};
+const same = (a, b, fallback = '') => norm(a, fallback) === norm(b, fallback);
 
-function swatches(label, items, current, onPick, { none = false } = {}) {
+function swatches(label, items, current, onPick, { none = false, fallback = '' } = {}) {
   const list = items.map(([name, color]) =>
     el('button', { class: 'swatch', style: `--c:${color}`, title: t(NAMES[name]), 'aria-label': t(NAMES[name]),
-      'aria-pressed': String(same(current, color)), onclick: () => onPick(color) }));
+      'aria-pressed': String(same(current, color, fallback)), onclick: () => onPick(color) }));
   if (none) list.push(el('button', { class: 'swatch none', title: t('None'), 'aria-label': t('None'),
     'aria-pressed': String(current === 'none'), onclick: () => onPick('none') }));
   return el('div', { class: 'fmt-row' }, el('span', { class: 'fmt-label' }, t(label)), el('div', { class: 'swatches' }, ...list));
@@ -65,14 +74,15 @@ export function render() {
         const pair = COLORS.find(([, f]) => same(f, c));
         if (pair && pair[0] !== 'white') board.setStyle('strokeColor', pair[2], { only: 'shapes' });
         redraw();
-      }, { none: true }),
+      }, { none: true, fallback: '#FFFFFF' }),
       el('div', { class: 'fmt-row' }, el('span', { class: 'fmt-label' }, t('Corners')),
         el('div', { class: 'fmt-group' },
           toggle('Rounded', s.rounded, () => { board.setStyle('rounded', s.rounded ? 0 : 1, { only: 'shapes' }); redraw(); })))));
   }
 
   out.push(el('section', { class: 'fmt-sec' }, el('h4', {}, t('Line')),
-    swatches('Colour', COLORS.map(([n, , l]) => [n, l]), s.stroke, (c) => { board.setStyle('strokeColor', c); redraw(); }, { none: true }),
+    // The white fill's line is black: it is named so.
+    swatches('Colour', COLORS.map(([n, , l]) => [n === 'white' ? 'dark' : n, l]), s.stroke, (c) => { board.setStyle('strokeColor', c); redraw(); }, { none: true, fallback: '#1F1E1C' }),
     seg('Width', [[1, '1'], [2, '2'], [4, '4']], s.width, (w) => { board.setStyle('strokeWidth', w); redraw(); }),
     el('div', { class: 'fmt-row' }, el('span', { class: 'fmt-label' }, t('Style')),
       el('div', { class: 'fmt-group' }, toggle('Dashed', s.dashed, () => { board.setStyle('dashed', s.dashed ? 0 : 1); redraw(); })))));
@@ -80,7 +90,7 @@ export function render() {
   const size = el('span', { class: 'fmt-num' }, String(s.fontSize));
   const setSize = (d) => { board.setStyle('fontSize', Math.max(6, Math.min(96, s.fontSize + d))); redraw(); };
   out.push(el('section', { class: 'fmt-sec' }, el('h4', {}, t('Text')),
-    swatches('Colour', TEXT, s.font, (c) => { board.setStyle('fontColor', c); redraw(); }),
+    swatches('Colour', TEXT, s.font, (c) => { board.setStyle('fontColor', c); redraw(); }, { fallback: '#1F1E1C' }),
     el('div', { class: 'fmt-row' }, el('span', { class: 'fmt-label' }, t('Size')),
       el('div', { class: 'fmt-group' },
         el('button', { class: 'fmt-toggle', 'aria-label': t('Smaller'), title: t('Smaller'), onclick: () => setSize(-2) }, '−'),

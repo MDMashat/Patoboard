@@ -320,7 +320,20 @@ impl Project {
         if self.boards()?.len() < 2 {
             return Err(io::Error::other("A project keeps at least one board"));
         }
-        std::fs::remove_dir_all(self.board_dir(id)?)
+        std::fs::remove_dir_all(self.board_dir(id)?)?;
+        // Its conversation goes too: kept aside in sessions/deleted/, so a new board with the
+        // same name starts with a fresh one.
+        let conv = self.session_file(&format!("board-{id}"))?;
+        if conv.exists() {
+            let aside = self.dot().join("sessions").join("deleted");
+            std::fs::create_dir_all(&aside)?;
+            let mut to = aside.join(format!("board-{id}.json"));
+            if to.exists() {
+                to = aside.join(format!("board-{id}-{}.json", util::short_id()));
+            }
+            std::fs::rename(conv, to)?;
+        }
+        Ok(())
     }
 
     fn create_board_with_id(&self, id: &str, title: &str) -> io::Result<BoardInfo> {
@@ -643,6 +656,29 @@ impl Project {
             usage,
         });
         s.updated = now;
+        self.save_session(&s)?;
+        Ok(s)
+    }
+
+    /// Deletes `count` messages from `start` (a question and its answer, say). The summary
+    /// marks move back so they still cover the same messages.
+    pub fn delete_messages(&self, id: &str, start: usize, count: usize) -> io::Result<Session> {
+        let mut s = self.load_session(id)?;
+        let end = (start + count).min(s.messages.len());
+        if start >= end {
+            return Ok(s);
+        }
+        s.messages.drain(start..end);
+        let gone = end - start;
+        let shift = |n: usize| if n <= start { n } else if n >= end { n - gone } else { start };
+        s.summarized = shift(s.summarized);
+        if s.compacted > 0 {
+            s.compacted = shift(s.compacted);
+            if s.compacted == 0 {
+                s.compact = None;
+            }
+        }
+        s.updated = util::now_ms();
         self.save_session(&s)?;
         Ok(s)
     }
@@ -1002,6 +1038,28 @@ mod tests {
         let titles: Vec<String> = p.boards().unwrap().into_iter().map(|b| b.title).collect();
         assert_eq!(titles[0], "Main");
         assert_eq!(&titles[1..], &made[..]);
+    }
+
+    #[test]
+    fn deleting_boards_and_messages() {
+        let p = Project::open(&temp_folder("p")).unwrap();
+        let b = p.create_board("Old").unwrap();
+        p.board_conversation(&b.id).unwrap();
+        p.add_message(&format!("board-{}", b.id), "user", "Hi", None).unwrap();
+        p.delete_board(&b.id).unwrap();
+        assert!(p.dot().join(format!("sessions/deleted/board-{}.json", b.id)).exists());
+        assert!(p.board_conversation(&b.id).unwrap().messages.is_empty(), "a new board of the same name starts fresh");
+
+        let id = "board-main";
+        p.board_conversation("main").unwrap();
+        for (r, t) in [("user", "Q1"), ("assistant", "A1"), ("user", "oops"), ("user", "Q2"), ("assistant", "A2")] {
+            if r == "user" { p.add_message(id, r, t, None).unwrap(); } else { p.add_answer(id, t, "m", false, &[], &[], None).unwrap(); }
+        }
+        p.set_compact(id, 4, "summary").unwrap();
+        let s = p.delete_messages(id, 2, 1).unwrap();
+        let texts: Vec<_> = s.messages.iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(texts, ["Q1", "A1", "Q2", "A2"]);
+        assert_eq!(s.compacted, 3, "the compact mark still covers the same messages");
     }
 
     #[test]

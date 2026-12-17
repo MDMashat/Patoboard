@@ -24,6 +24,7 @@ export function icon(path) {
 }
 
 export const ICON = {
+  trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"></path>',
   folder: '<path d="M3 6h7l2 2h9v11H3z"></path>',
   open: '<path d="M6 9l6 6 6-6"></path>',
   closed: '<path d="M9 6l6 6-6 6"></path>',
@@ -56,5 +57,7 @@ export function prettyModel(name) {
   for (let prev = ''; prev !== n;) { prev = n; n = n.replace(/[-_. ]?(I?Q\d[\w.]*|F16|BF16|instruct|chat|it)$/i, ''); }
   n = n.replace(/(\d)_(\d)/g, '$1.$2');
   n = n.replace(/[:_-]+/g, ' ').replace(/\b(\d+(?:\.\d+)?)b\b/gi, '$1B').trim();
+  // Qwen's own spelling: "Qwen2.5-VL", as in the download list.
+  n = n.replace(/\b(qwen[\d.]*) vl\b/i, (_, q) => `${q}-VL`);
   return n.charAt(0).toUpperCase() + n.slice(1);
 }

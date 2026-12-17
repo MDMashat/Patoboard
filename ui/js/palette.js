@@ -27,8 +27,10 @@ function score(item, q) {
   if (!q) return 1;
   const hay = [item.label, item.en, item.hint, item.group].filter(Boolean).join(' ').toLowerCase();
   const label = item.label.toLowerCase();
-  if (label.startsWith(q)) return 100;
-  if (label.includes(q)) return 80;
+  // The English name counts like the label: in Arabic, "english" finds "Switch to English" first.
+  const en = (item.en || '').toLowerCase();
+  if (label.startsWith(q) || en.startsWith(q)) return 100;
+  if (label.includes(q) || en.includes(q)) return 80;
   if (hay.includes(q)) return 60;
   // Every word of the query somewhere.
   const words = q.split(/\s+/).filter(Boolean);

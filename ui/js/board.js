@@ -533,6 +533,20 @@ export function selectedIds() {
 /** Room the floating panels take on each side of the window (CSS pixels). */
 let insets = { left: 268, right: 396, top: 56, bottom: 74 };
 
+/** The board's view (zoom and position), to put it back later; and clearing the selection. */
+export function saveView() {
+  if (!ui) return null;
+  const v = ui.editor.graph.view;
+  return { scale: v.scale, x: v.translate.x, y: v.translate.y };
+}
+export function restoreView(saved) {
+  if (!ui || !saved) return;
+  ui.editor.graph.view.scaleAndTranslate(saved.scale, saved.x, saved.y);
+}
+export function clearSelection() {
+  if (ui) ui.editor.graph.clearSelection();
+}
+
 export function setInsets(next) {
   insets = { ...insets, ...next };
   const doc = frame.contentDocument;

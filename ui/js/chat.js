@@ -171,6 +171,20 @@ function inCurrentTopic(i, all) {
   return true;
 }
 
+/** Deletes a message: a question with its answer, or an answer alone. */
+async function deleteMessage(index) {
+  const st = S();
+  if (live || !st.session) return;
+  const all = st.session.messages;
+  let count = 1;
+  if (all[index]?.role === 'user') {
+    while (index + count < all.length && all[index + count].role === 'assistant') count++;
+  }
+  st.session = await invoke('delete_messages', { id: st.session.id, start: index, count }).catch((e) => { hooks.status(String(e)); return st.session; });
+  hooks.sessionsChanged();
+  render();
+}
+
 async function resend(index, text) {
   const st = S();
   if (live || !text.trim() || !inCurrentTopic(index, st.session.messages)) return;
@@ -296,7 +310,8 @@ function turn(m, i, all) {
       actions(
         action(t('Copy'), ICON.copy, () => copy(m.text)),
         // Only in the current topic: sending again removes what came after, and older topics stay.
-        live || !inCurrentTopic(i, all) ? null : action(t('Edit and send again'), ICON.edit, () => { editing = i; render(); })));
+        live || !inCurrentTopic(i, all) ? null : action(t('Edit and send again'), ICON.edit, () => { editing = i; render(); }),
+        live ? null : action(all[i + 1]?.role === 'assistant' ? t('Delete the question and its answer') : t('Delete message'), ICON.trash, () => deleteMessage(i))));
   }
   const isLast = i === all.length - 1;
   const body = el('div', { class: 'msg assistant md-chat', dir: 'auto' });
@@ -316,7 +331,8 @@ function turn(m, i, all) {
       m.stopped ? el('span', { class: 'tag' }, t('Stopped')) : null,
       actions(
         action(t('Copy'), ICON.copy, () => copy(m.text)),
-        isLast && !live ? action(t('Write a new answer'), ICON.retry, () => regenerate(i)) : null)));
+        isLast && !live ? action(t('Write a new answer'), ICON.retry, () => regenerate(i)) : null,
+        live ? null : action(t('Delete the answer'), ICON.trash, () => deleteMessage(i)))));
 }
 
 function aiName(model) {

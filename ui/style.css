@@ -488,7 +488,7 @@ button.cpill:hover { color: var(--text); }
 .small { font-size: 12px; }
 .error { color: #c0353a; }
 .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.grow > .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.grow > .small { overflow-wrap: anywhere; line-height: 1.45; }
 .pill { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--chip); color: var(--text-2); white-space: nowrap; font-weight: 500; }
 .pill.ok { background: #e3f4ee; color: #17694f; }
 .pill.accent { background: var(--accent-soft); color: var(--accent-ink); }
@@ -1046,3 +1046,6 @@ input, textarea, [contenteditable="true"], [contenteditable=""],
 .about-row { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
 .about-row:last-child { border-bottom: 0; }
 .about-row strong { font-size: 13px; }
+
+/* Undo and redo point the way the page reads: mirrored in Arabic. */
+:root[dir="rtl"] #undo svg, :root[dir="rtl"] #redo svg { transform: scaleX(-1); }

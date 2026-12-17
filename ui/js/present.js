@@ -14,6 +14,7 @@ let at = 0;
 let notes = {};
 let showNotes = false;
 let root = null;
+let savedView = null;
 
 export const isOn = () => !!root;
 
@@ -23,6 +24,9 @@ export async function start() {
   steps = board.presentationSteps();
   if (!steps.length) { hooks.status(t('Add some shapes to present')); return; }
   await hooks.before();
+  // Your view comes back when the presentation ends; the selection isn't part of the show.
+  savedView = board.saveView();
+  board.clearSelection();
   at = 0;
   notes = {};
   showNotes = false;
@@ -41,7 +45,7 @@ export async function stop() {
   root = null;
   document.getElementById('app').classList.remove('presenting');
   await win()?.setFullscreen(false).catch(() => {});
-  setTimeout(() => hooks.after(), 300);
+  setTimeout(() => { hooks.after(); board.restoreView(savedView); savedView = null; }, 300);
 }
 
 /** Keys while presenting; returns true when the key was used. */

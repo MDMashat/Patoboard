@@ -55,6 +55,7 @@ export async function open(which = tab, section = null) {
   $('settings').hidden = false;
   await refresh().catch((e) => hooks.status(String(e)));
   render();
+  $('settings-body').scrollTop = 0;
   if (section) $('settings-body').querySelector(`[data-section="${section}"]`)?.scrollIntoView({ block: 'start' });
 }
 
@@ -69,7 +70,7 @@ function render() {
   const nav = $('settings-nav');
   const tabs = [['ai', t('AI model')], ['look', t('Appearance')], ['project', t('Project')], ['about', t('About')]];
   nav.replaceChildren(...tabs.map(([id, label]) =>
-    el('button', { 'aria-current': String(tab === id), onclick: () => { tab = id; render(); } }, label)));
+    el('button', { 'aria-current': String(tab === id), onclick: () => { tab = id; render(); $('settings-body').scrollTop = 0; } }, label)));
   const body = $('settings-body');
   if (tab === 'ai') body.replaceChildren(...aiTab());
   else if (tab === 'look') body.replaceChildren(...lookTab());
@@ -205,7 +206,15 @@ function mcpSection() {
     const on = el('input', { type: 'checkbox' });
     on.checked = !!st.enabled;
     on.addEventListener('change', async () => draw(await invoke('mcp_set', { enabled: on.checked, renew: false })));
-    const cmd = el('code', { class: 'mcp-cmd', dir: 'ltr' }, st.command);
+    // The token is a secret: hidden on screen (and in screenshots) until you ask to see it.
+    const hidden = (st.command || '').replace(/(Bearer\s+)(\S{4})\S+(\S{4})/, '$1$2••••••••$3');
+    let shown = false;
+    const cmd = el('code', { class: 'mcp-cmd', dir: 'ltr' }, hidden);
+    const show = el('button', { class: 'ghost-btn small', onclick: () => {
+      shown = !shown;
+      cmd.textContent = shown ? st.command : hidden;
+      show.textContent = shown ? t('Hide token') : t('Show token');
+    } }, t('Show token'));
     const copied = el('span', { class: 'muted small' });
     sec.replaceChildren(...[
       el('h3', {}, t('Claude Code')),
@@ -216,7 +225,7 @@ function mcpSection() {
       st.enabled ? el('div', { class: 'mcp-box' },
         el('div', { class: 'muted small' }, st.running ? t('Running. In a terminal, run this once to connect Claude Code:') : t('Not running.')),
         cmd,
-        el('div', { class: 'set-row end' }, copied,
+        el('div', { class: 'set-row end' }, copied, show,
           el('button', { class: 'ghost-btn small', onclick: async () => {
             if (!(await ask(t('Make a new token? Claude Code will need the new command.'), t('New token'), t('Make new token')))) return;
             draw(await invoke('mcp_set', { enabled: true, renew: true }));
@@ -266,7 +275,9 @@ function modelRow(m) {
     el('div', { class: 'grow' },
       el('strong', {}, prettyModel(m.name)),
       el('div', { class: 'muted small', title: m.path },
-        `${SOURCE[m.source] ?? m.source} · ${size(m.size)}`, m.exists ? '' : t(' · file missing'))),
+        // With its image part, like the download card shows it.
+        `${SOURCE[m.source] ?? m.source} · ${size(m.size + (m.mmproj ? (overview.catalog.find((c) => c.id === m.catalog)?.mmproj?.[1] ?? 0) : 0))}`,
+        m.exists ? '' : t(' · file missing'))),
     m.vision ? el('span', { class: 'pill accent', title: t('This model can see images') }, t('Sees images')) : null,
     isDefault ? el('span', { class: 'pill' }, t('In use')) : null,
     el('button', { class: 'ghost-btn small', onclick: () => removeModel(m) }, t('Remove')));
@@ -486,6 +497,9 @@ function aboutTab() {
 
 // ----- Project -------------------------------------------------------------
 
+/** "1 file", "3 files". */
+const files = (n) => (n === 1 ? t('1 file') : t('{n} files', { n }));
+
 async function renderProjectTab(body) {
   const p = hooks.project();
   if (!p) { body.replaceChildren(el('p', { class: 'muted' }, t('Open a project to edit its settings.'))); return; }
@@ -531,9 +545,9 @@ async function renderProjectTab(body) {
           el('button', { class: 'ghost-btn small', onclick: () => invoke('reveal_project').catch((e) => hooks.status(String(e))) }, t('Show in Finder')))),
       fact(t('Created'), when(d.created)),
       fact(t('Last change'), when(d.last_change)),
-      fact(t('Size on disk'), `${size(d.total_bytes)} · ${t('{n} files', { n: d.total_files })}`),
+      fact(t('Size on disk'), `${size(d.total_bytes)} · ${files(d.total_files)}`),
       fact(t('Patoboard’s data (.pboard)'), `${size(d.data_bytes)} · ${t('history {size}', { size: size(d.history_bytes) || '0 B' })}`),
-      fact(t('Conversation'), d.topics === 1 ? t('{m} messages in 1 topic', { m: d.messages }) : t('{m} messages in {n} topics', { m: d.messages, n: d.topics })),
+      fact(t('Conversations'), d.topics === 1 ? t('{m} messages in 1 topic', { m: d.messages }) : t('{m} messages in {n} topics', { m: d.messages, n: d.topics })),
       fact(t('AI memory'), d.memory ? t('{n} facts', { n: d.memory }) : t('Empty')),
       fact(t('Instructions for the AI'), d.has_instructions ? t('Yes') : t('None'))),
     el('h4', { class: 'facts-h' }, t('Boards ({n})', { n: d.boards.length })),
@@ -542,7 +556,7 @@ async function renderProjectTab(body) {
     el('h4', { class: 'facts-h' }, t('Your files')),
     d.kinds.length
       ? el('div', { class: 'set-list' }, ...d.kinds.map((k) => el('div', { class: 'set-row' },
-        el('div', { class: 'grow' }, el('strong', {}, KIND[k.kind] ?? k.kind)), el('span', { class: 'muted small' }, `${t('{n} files', { n: k.files })} · ${size(k.bytes) || '0 B'}`))))
+        el('div', { class: 'grow' }, el('strong', {}, KIND[k.kind] ?? k.kind)), el('span', { class: 'muted small' }, `${files(k.files)} · ${size(k.bytes) || '0 B'}`))))
       : el('p', { class: 'muted small' }, t('No files yet besides the boards.')));
   const danger = el('section', { class: 'set-section' },
     el('h3', {}, t('Remove or delete')),
