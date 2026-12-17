@@ -826,8 +826,29 @@ function renderTopbar() {
       el('bdi', { class: 'tab-label' }, b.title)));
   const add = el('button', { class: 'icon-btn small', title: t('New board (templates)'), 'aria-label': t('New board'),
     onclick: () => openNewBoard() }, icon(ICON.plus));
-  tabs.replaceChildren(...items, add);
-  tabs.querySelector('.tab[aria-current="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  // Many boards: the tabs scroll (wheel or trackpad), faded at the edges, and "All boards"
+  // lists every one to jump to.
+  const strip = el('div', { class: 'tabs-strip' }, ...items);
+  const all = el('button', { class: 'icon-btn small tabs-all', title: t('All boards'), 'aria-label': t('All boards'), 'aria-haspopup': 'menu',
+    onclick: (e) => openMenu(e.currentTarget, [{ head: t('Boards ({n})', { n: state.open.boards.length }) },
+      ...state.open.boards.map((b) => ({ label: b.title, checked: b.id === state.boardId, run: () => switchBoard(b.id) }))], { align: 'end' }) },
+    icon(ICON.open));
+  tabs.replaceChildren(strip, all, add);
+  strip.addEventListener('wheel', (e) => {
+    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { strip.scrollLeft += document.documentElement.dir === 'rtl' ? -e.deltaY : e.deltaY; e.preventDefault(); }
+  }, { passive: false });
+  const edges = () => {
+    const max = strip.scrollWidth - strip.clientWidth;
+    const pos = Math.abs(strip.scrollLeft);
+    strip.classList.toggle('more-before', pos > 2);
+    strip.classList.toggle('more-after', pos < max - 2);
+    all.hidden = max <= 2;
+  };
+  strip.addEventListener('scroll', edges);
+  requestAnimationFrame(() => {
+    strip.querySelector('.tab[aria-current="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    edges();
+  });
   board.setBoards(state.open.boards);
   // "← Main": back to the board a link came from.
   const back = state.back.at(-1);
@@ -880,6 +901,18 @@ function applyTheme() {
   const darkOn = theme === 'dark' || (theme === 'system' && systemDark.matches);
   document.documentElement.dataset.theme = darkOn ? 'dark' : 'light';
   board.setDark(darkOn);
+  applyLook();
+}
+
+/** Settings → Board & app: grid, snapping, the interface's text size, the duck's swimming. */
+function applyLook() {
+  const s = state.settings;
+  board.setPrefs({ grid: s.grid !== false, snap: s.snap !== false });
+  const root = document.documentElement;
+  // The window's own zoom (like ⌘+ in a browser): text and controls grow together.
+  const zoom = { small: 0.9, normal: 1, large: 1.12 }[s.ui_scale] ?? 1;
+  window.__TAURI__?.webview?.getCurrentWebview?.().setZoom?.(zoom).catch?.(() => {});
+  root.dataset.motion = s.duck_motion === false ? 'still' : 'on';
 }
 systemDark.addEventListener('change', applyTheme);
 
@@ -1433,13 +1466,21 @@ listen('ai-edits', async (p) => {
   showAiIsland();
   // Running code needs your approval in the chat; everything else is drawn on the board.
   const runs = p.calls.filter((c) => c.op === 'run_code');
-  const results = await board.applyEdits(p.calls.filter((c) => c.op !== 'run_code'), {
+  let edits = p.calls.filter((c) => c.op !== 'run_code');
+  // Settings → Answers → "Ask me before the AI changes the board": the plan first, then Apply or Skip.
+  const skipped = [];
+  if (edits.length && state.settings.ai_confirm_edits && !(await chat.askToApply(p.request, edits))) {
+    for (const c of edits) skipped.push({ call: c.call, ok: false, error: 'The user chose not to make these changes. Ask what they would like instead; don’t try them again.' });
+    edits = [];
+  }
+  const results = await board.applyEdits(edits, {
     speed: state.settings.ai_speed || 'normal',
     onStep: (call, st) => chat.stepState(p.request, call.call, st),
     fileInfo: async (rel) => (await invoke('file_info', { rels: [rel] }).catch(() => []))[0] ?? null,
     newBoard: (title, cellId) => expandShape({ id: cellId, label: title }, title, { ai: true }),
     writeCode: async (rel, code) => { const saved = await invoke('write_code_file', { rel, code }); refreshFiles(); return saved; },
   });
+  results.push(...skipped);
   for (const call of runs) results.push(await chat.askToRun(p.request, call));
   await invoke('ai_edits_done', { request: p.request, results }).catch(() => {});
 });
@@ -1583,6 +1624,12 @@ async function start() {
   await settings.maybeSetup();
   refreshModel();
   renderScope();
+  // Settings → Board & app → "Check for updates at start" (off unless turned on).
+  if (state.settings.update_check) {
+    invoke('check_update').then((u) => {
+      if (u?.newer) setStatus(t('Patoboard {v} is available: Settings → About', { v: u.latest }));
+    }).catch(() => {});
+  }
 }
 start();
 

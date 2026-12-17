@@ -54,6 +54,12 @@ export async function pickModelFile() {
   return Array.isArray(path) ? path[0] ?? null : path;
 }
 
+/** Picks one program file (Python); resolves to a path or null. */
+export async function pickProgram(title) {
+  const path = await T.dialog.open({ directory: false, multiple: false, title });
+  return Array.isArray(path) ? path[0] ?? null : path;
+}
+
 /** The Save dialog; resolves to a path or null. */
 export async function saveDialog(title, defaultPath, filters) {
   return (await T.dialog.save({ title, defaultPath, filters })) ?? null;

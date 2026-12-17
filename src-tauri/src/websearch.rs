@@ -18,6 +18,21 @@ pub struct Hit {
     pub cite: crate::project::Ref,
 }
 
+/// Which sources may be searched (Settings → Answers): all of them unless turned off.
+#[derive(Clone, Copy, Debug)]
+pub struct Sources {
+    pub wikipedia: bool,
+    pub wikidata: bool,
+    pub pubmed: bool,
+    pub openalex: bool,
+}
+
+impl Default for Sources {
+    fn default() -> Self {
+        Self { wikipedia: true, wikidata: true, pubmed: true, openalex: true }
+    }
+}
+
 /// How much of each page the AI gets.
 const PAGE_CHARS: usize = 2500;
 

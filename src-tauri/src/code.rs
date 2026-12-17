@@ -19,7 +19,6 @@ use serde::Serialize;
 pub const EXTENSIONS: &[&str] = &["py", "js", "mjs"];
 const MAX_CODE: usize = 60_000;
 const MAX_OUTPUT: usize = 6_000;
-const TIME_LIMIT: Duration = Duration::from_secs(30);
 
 /// Checks a path for a code file: relative, inside the project, with a known extension.
 pub fn check_path(rel: &str) -> Result<String, String> {
@@ -128,15 +127,23 @@ fn sandbox_profile(root: &Path) -> String {
     )
 }
 
-/// Runs a code file of the project. Only called after you approved it in the chat.
-pub async fn run(root: &Path, rel: &str) -> Result<Run, String> {
+/// Runs a code file of the project. Only called after you approved it in the chat. `seconds`
+/// is the time limit; `python`, if not empty, is the Python to use (Settings → Code files).
+pub async fn run(root: &Path, rel: &str, seconds: u32, python: &str) -> Result<Run, String> {
+    let limit = Duration::from_secs(seconds.clamp(5, 600) as u64);
     let rel = check_path(rel)?;
     let path = root.join(&rel);
     if !path.is_file() {
         return Err(format!("{rel} is not in the project."));
     }
     let ext = rel.rsplit_once('.').map(|(_, e)| e.to_lowercase()).unwrap_or_default();
-    let program = interpreter(&ext).ok_or_else(|| {
+    let chosen = Some(PathBuf::from(python.trim())).filter(|_| ext == "py" && !python.trim().is_empty());
+    if let Some(p) = &chosen {
+        if !p.is_file() {
+            return Err(format!("The Python set in Settings ({}) was not found.", p.display()));
+        }
+    }
+    let program = chosen.or_else(|| interpreter(&ext)).ok_or_else(|| {
         if ext == "py" { "Python is not installed on this computer.".to_string() } else { "Node.js is not installed on this computer.".to_string() }
     })?;
     #[cfg(target_os = "macos")]
@@ -164,10 +171,10 @@ pub async fn run(root: &Path, rel: &str) -> Result<Run, String> {
     }
     let started = Instant::now();
     let child = cmd.spawn().map_err(|e| format!("Could not start it: {e}"))?;
-    let out = tokio::time::timeout(TIME_LIMIT, child.wait_with_output()).await;
+    let out = tokio::time::timeout(limit, child.wait_with_output()).await;
     let ms = started.elapsed().as_millis() as u64;
     let Ok(out) = out else {
-        return Ok(Run { ok: false, exit: None, output: "Stopped: it ran longer than 30 seconds.".into(), ms, sandboxed });
+        return Ok(Run { ok: false, exit: None, output: format!("Stopped: it ran longer than {} seconds.", limit.as_secs()), ms, sandboxed });
     };
     let out = out.map_err(|e| e.to_string())?;
     let mut text = String::from_utf8_lossy(&out.stdout).to_string();
@@ -248,13 +255,13 @@ mod tests {
             if interpreter("py").is_none() {
                 return; // no Python on this machine
             }
-            let r = run(&root, "ok.py").await.unwrap();
+            let r = run(&root, "ok.py", 30, "").await.unwrap();
             assert!(r.ok && r.output == "45", "{r:?}");
             if cfg!(target_os = "macos") {
                 assert!(r.sandboxed);
-                let r = run(&root, "net.py").await.unwrap();
+                let r = run(&root, "net.py", 30, "").await.unwrap();
                 assert!(!r.ok, "no network: {r:?}");
-                let r = run(&root, "home.py").await.unwrap();
+                let r = run(&root, "home.py", 30, "").await.unwrap();
                 assert!(!r.ok, "no writing outside the project: {r:?}");
                 assert!(!Path::new(&std::env::var("HOME").unwrap()).join("patoboard-sandbox-test.txt").exists());
             }

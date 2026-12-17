@@ -191,7 +191,17 @@ kbd { font: 500 11px/1 inherit; padding: 2px 5px; border-radius: 4px; border: 1p
 .app[data-projects="on"] #show-projects { display: none; }
 .app[data-projects="off"] .toprow { padding-inline-start: 72px; }
 .app[data-chat="on"] #show-chat { display: none; }
-.tabs { display: flex; align-items: center; gap: 2px; padding: 4px; border-radius: 12px; max-width: 60%; overflow-x: auto; scrollbar-width: none; }
+.tabs { display: flex; align-items: center; gap: 2px; padding: 4px; border-radius: 12px; max-width: 60%; min-width: 0; }
+/* The tabs themselves scroll; "All boards" and "+" stay at the end. */
+.tabs-strip { display: flex; align-items: center; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.tabs-strip::-webkit-scrollbar { display: none; }
+/* Faded edges where more tabs are hidden. */
+.tabs-strip.more-after { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+.tabs-strip.more-before { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent); }
+.tabs-strip.more-before.more-after { -webkit-mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
+:root[dir="rtl"] .tabs-strip.more-after { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent); }
+:root[dir="rtl"] .tabs-strip.more-before { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+.tabs-all, .tabs > .icon-btn { flex: none; }
 .tabs:empty { display: none; }
 .tab {
   display: inline-flex; align-items: center; gap: 6px; flex: none;
@@ -200,7 +210,7 @@ kbd { font: 500 11px/1 inherit; padding: 2px 5px; border-radius: 4px; border: 1p
 }
 .tab:hover { background: var(--hover); }
 .tab svg { width: 13px; height: 13px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.tab-label { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tab-label { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tab[aria-current="true"] { background: var(--panel); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), 0 0 0 0.5px var(--glass-line); }
 .tab-input { height: 28px; width: 140px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--sel-line); background: var(--panel); outline: none; }
 
@@ -638,7 +648,7 @@ button.cpill:hover { color: var(--text); }
 .botrow { justify-content: space-between; }
 .botrow > .tools { position: absolute; left: 50%; transform: translateX(-50%); }
 /* "+" stays visible when many tabs scroll. */
-.tabs > .icon-btn { position: sticky; inset-inline-end: 0; background: var(--glass); flex-shrink: 0; }
+
 /* Smaller windows: narrower panels, so the tools are never under the chat. */
 @media (max-width: 1280px) { .app { --side-w: 220px; --chat-w: 330px; } }
 @media (max-width: 1120px) {
@@ -1059,3 +1069,19 @@ input, textarea, [contenteditable="true"], [contenteditable=""],
 
 /* Undo and redo point the way the page reads: mirrored in Arabic. */
 :root[dir="rtl"] #undo svg, :root[dir="rtl"] #redo svg { transform: scaleX(-1); }
+
+.plan-steps { margin: 0; padding-inline-start: 20px; font-size: 12.5px; color: var(--text-2); display: flex; flex-direction: column; gap: 3px; }
+
+/* Duck animations off: the still duck everywhere. */
+:root[data-motion="still"] .duck.big, :root[data-motion="still"] .thinking .duck.bob,
+:root[data-motion="still"] .caret-duck, :root[data-motion="still"] .about-duck { background-image: url(img/duck.svg) !important; }
+:root[data-motion="still"][data-theme="dark"] .duck.big, :root[data-motion="still"][data-theme="dark"] .thinking .duck.bob,
+:root[data-motion="still"][data-theme="dark"] .caret-duck, :root[data-motion="still"][data-theme="dark"] .about-duck { background-image: url(img/duck-dark.svg) !important; }
+
+/* A setting that belongs to the one above it (the sources under "Look facts up"). */
+.set-row.sub { padding-inline-start: 28px; }
+.set-row.sub.off { opacity: 0.5; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
+
+/* Long menus (all boards) scroll. */
+.menu { max-height: min(70vh, 520px); overflow-y: auto; }

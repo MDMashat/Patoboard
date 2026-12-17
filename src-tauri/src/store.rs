@@ -47,6 +47,40 @@ pub struct Settings {
     pub chat_side: String,
     /// The app's language: "en" or "ar" (Arabic, right to left).
     pub language: String,
+
+    // ----- AI answers -----
+    /// How long answers are: "short", "normal" or "detailed".
+    pub ai_length: String,
+    /// The answers' language: "auto" (the question's), "en" or "ar".
+    pub ai_answer_lang: String,
+    /// Show the AI's planned board changes and wait for Apply before making them.
+    pub ai_confirm_edits: bool,
+
+    // ----- Sources (when looking facts up is on) -----
+    pub src_wikipedia: bool,
+    pub src_wikidata: bool,
+    pub src_pubmed: bool,
+    pub src_openalex: bool,
+
+    // ----- Code files -----
+    /// Let the AI write code files and ask to run them.
+    pub code_enabled: bool,
+    /// How long a run may take, in seconds.
+    pub code_timeout: u32,
+    /// The Python to run .py files with; empty: found automatically.
+    pub python_path: String,
+
+    // ----- Board & app -----
+    pub grid: bool,
+    pub snap: bool,
+    /// The interface's text size: "small", "normal" or "large".
+    pub ui_scale: String,
+    /// The duck swims while the AI works (off: it stays still).
+    pub duck_motion: bool,
+    /// Open the last project again when Patoboard starts.
+    pub reopen_last: bool,
+    /// Look for a newer version on GitHub when Patoboard starts.
+    pub update_check: bool,
 }
 
 impl Default for Settings {
@@ -67,6 +101,22 @@ impl Default for Settings {
             chat_side: "end".into(),
             ai_web: false,
             language: "en".into(),
+            ai_length: "normal".into(),
+            ai_answer_lang: "auto".into(),
+            ai_confirm_edits: false,
+            src_wikipedia: true,
+            src_wikidata: true,
+            src_pubmed: true,
+            src_openalex: true,
+            code_enabled: true,
+            code_timeout: 30,
+            python_path: String::new(),
+            grid: true,
+            snap: true,
+            ui_scale: "normal".into(),
+            duck_motion: true,
+            reopen_last: true,
+            update_check: false,
         }
     }
 }

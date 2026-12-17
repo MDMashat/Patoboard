@@ -183,6 +183,9 @@ fn list_projects(state: tauri::State<AppState>) -> Vec<ProjectView> {
 #[tauri::command]
 fn startup(state: tauri::State<AppState>) -> Option<OpenProject> {
     let mut inner = state.inner.lock().unwrap();
+    if !inner.store.settings.reopen_last {
+        return None;
+    }
     let last = inner.store.settings.last_project.clone()?;
     inner.open(&last).ok()
 }
@@ -420,8 +423,15 @@ fn write_code_file(state: tauri::State<AppState>, rel: String, code: String) -> 
 /// Runs a code file of the project, after you approved it in the chat.
 #[tauri::command]
 async fn run_code_file(state: tauri::State<'_, AppState>, rel: String) -> CmdResult<code::Run> {
-    let root = state.inner.lock().unwrap().cur()?.project.root().to_path_buf();
-    code::run(&root, &rel).await
+    let (root, seconds, python, enabled) = {
+        let inner = state.inner.lock().unwrap();
+        let s = &inner.store.settings;
+        (inner.cur()?.project.root().to_path_buf(), s.code_timeout, s.python_path.clone(), s.code_enabled)
+    };
+    if !enabled {
+        return Err("Running code is turned off in Settings → Code files.".into());
+    }
+    code::run(&root, &rel, seconds, &python).await
 }
 
 /// Where Patoboard is published.

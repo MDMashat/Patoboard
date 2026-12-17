@@ -69,6 +69,17 @@ function sendWanted() {
   wanted = null;
 }
 
+/** Settings → Board & app: the dot grid shown or hidden, and shapes snapping to it or not. */
+let prefs = { grid: true, snap: true };
+export function setPrefs(next) {
+  prefs = { ...prefs, ...next };
+  applyPrefs();
+}
+function applyPrefs() {
+  frame.contentDocument?.documentElement.classList.toggle('pb-nogrid', !prefs.grid);
+  if (ui) ui.editor.graph.setGridEnabled(!!prefs.snap);
+}
+
 export function setDark(on) {
   dark = on;
   if (frame.contentWindow?.mxConstants) accentColors(frame.contentWindow);
@@ -583,6 +594,8 @@ html.pb-dark .geFormatContainer, html.pb-dark .geSidebarContainer { background: 
 .geEditor > .geDiagramContainer > svg { background: transparent !important; }
 html.pb-dark .geEditor > .geDiagramContainer { background-color: #19191B !important;
   background-image: radial-gradient(rgba(255,255,255,.09) 1px, transparent 1.3px) !important; }
+/* Grid hidden (Settings → Board & app): the plain paper. */
+html.pb-nogrid .geEditor > .geDiagramContainer { background-image: none !important; }
 
 /* ---- the editor's own controls in Patoboard's look (Studio layout, warm palette) ---- */
 html, body, .geEditor, .mxPopupMenu, .geDialog, .geFormatContainer, .geSidebarContainer, .mxTooltip, input, select, button, textarea {
@@ -672,6 +685,7 @@ function calmChrome(win) {
     doc.head.appendChild(st);
   }
   doc.documentElement.classList.toggle('pb-dark', dark);
+  applyPrefs();
   doc.title = 'Patoboard';
   accentColors(win);
   ui.hsplitPosition = 0;

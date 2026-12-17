@@ -1,5 +1,5 @@
 // Settings window (AI models, appearance, project instructions) and the first-run setup.
-import { invoke, listen, ask, pickModelFile } from './api.js';
+import { invoke, listen, ask, pickModelFile, pickProgram } from './api.js';
 import { $, el, icon, ICON, size, prettyModel } from './dom.js';
 import { t } from './i18n.js';
 
@@ -162,7 +162,7 @@ function aiTab() {
   think.addEventListener('change', () => { s.ai_thinking = think.checked; hooks.saveSettings(); });
   const web = el('input', { type: 'checkbox', id: 'set-web' });
   web.checked = !!s.ai_web;
-  web.addEventListener('change', () => { s.ai_web = web.checked; hooks.saveSettings(); });
+  web.addEventListener('change', () => { s.ai_web = web.checked; hooks.saveSettings(); render(); });
   const compact = el('input', { type: 'checkbox', id: 'set-compact' });
   compact.checked = s.ai_autocompact !== false;
   compact.addEventListener('change', () => { s.ai_autocompact = compact.checked; hooks.saveSettings(); });
@@ -171,6 +171,22 @@ function aiTab() {
   // Drawing needs at least 8K: the tool instructions alone take about 3,600 tokens.
   ctx.value = String(Math.max(8192, s.ai_context || 8192));
   ctx.addEventListener('change', () => { s.ai_context = Number(ctx.value); hooks.saveSettings(); });
+  // A two- or three-way choice that saves right away.
+  const choice = (key, options, fallback, label) => el('div', { class: 'segmented', role: 'radiogroup', 'aria-label': label },
+    ...options.map(([v, text]) => el('button', { role: 'radio', 'aria-checked': String((s[key] || fallback) === v),
+      onclick: () => { s[key] = v; hooks.saveSettings(); render(); } }, text)));
+  // An on/off switch that saves right away (`on` when the setting is missing: true unless said).
+  const toggle = (key, on = true, after = () => {}) => {
+    const box = el('input', { type: 'checkbox' });
+    box.checked = s[key] === undefined ? on : !!s[key];
+    box.addEventListener('change', () => { s[key] = box.checked; hooks.saveSettings(); after(); });
+    return box;
+  };
+  const length = choice('ai_length', [['short', t('Short')], ['normal', t('Normal')], ['detailed', t('Detailed')]], 'normal', t('Answer length'));
+  const answerLang = choice('ai_answer_lang', [['auto', t('Same as the question')], ['en', 'English'], ['ar', 'العربية']], 'auto', t('Answer language'));
+  // One switch per source, under "Look facts up" (only used when that is on).
+  const source = (key, name, what) => el('label', { class: 'set-row check sub' + (s.ai_web ? '' : ' off') }, toggle(key),
+    el('div', { class: 'grow' }, el('strong', {}, name), el('div', { class: 'muted small' }, t(what))));
   const speeds = [['normal', t('Normal')], ['fast', t('Fast')], ['instant', t('Instant')]];
   const speed = el('div', { class: 'segmented', role: 'radiogroup', 'aria-label': t('Edit speed') }, ...speeds.map(([v, label]) =>
     el('button', { role: 'radio', 'aria-checked': String((s.ai_speed || 'normal') === v),
@@ -178,12 +194,27 @@ function aiTab() {
   out.push(el('section', { class: 'set-section' },
     el('h3', {}, t('Answers')),
     el('div', { class: 'set-row' },
+      el('div', { class: 'grow' }, el('strong', {}, t('Answer length')),
+        el('div', { class: 'muted small' }, t('Short answers get to the point; detailed ones explain each step with examples.'))),
+      length),
+    el('div', { class: 'set-row' },
+      el('div', { class: 'grow' }, el('strong', {}, t('Answer language')),
+        el('div', { class: 'muted small' }, t('The language of answers and of the labels the AI writes on the board.'))),
+      answerLang),
+    el('div', { class: 'set-row' },
       el('div', { class: 'grow' }, el('strong', {}, t('Board edits')),
         el('div', { class: 'muted small' }, t('How the AI’s changes appear: its cursor moving and typing, faster, or all at once.'))),
       speed),
+    el('label', { class: 'set-row check' }, toggle('ai_confirm_edits', false),
+      el('div', { class: 'grow' }, el('strong', {}, t('Ask me before the AI changes the board')),
+        el('div', { class: 'muted small' }, t('The AI shows the changes it plans; nothing changes until you click Apply.')))),
     el('label', { class: 'set-row check' }, web,
       el('div', { class: 'grow' }, el('strong', {}, t('Look facts up in trusted sources')),
         el('div', { class: 'muted small' }, t('When a question needs real-world facts, the AI searches Wikipedia (in English and in the question’s language) and Wikidata. Health questions also search PubMed, and research questions peer-reviewed journals (OpenAlex). It cites them as [1], [2], listed under Assets → References. Only the search words leave your computer. Links you paste in the chat are always read.')))),
+    source('src_wikipedia', 'Wikipedia', 'Encyclopedia articles, in English and in the question’s language'),
+    source('src_wikidata', 'Wikidata', 'Facts about people, places, things and events: dates, numbers and how they are linked'),
+    source('src_pubmed', 'PubMed', 'Medical journal articles (US National Library of Medicine)'),
+    source('src_openalex', 'OpenAlex', 'Peer-reviewed journal articles'),
     el('label', { class: 'set-row check' }, think,
       el('div', { class: 'grow' }, el('strong', {}, t('Think before answering')),
         el('div', { class: 'muted small' }, t('Qwen3 models can reason first. Slower, sometimes better for hard questions.')))),
@@ -194,9 +225,35 @@ function aiTab() {
     el('label', { class: 'set-row check' }, compact,
       el('div', { class: 'grow' }, el('strong', {}, t('Compact long conversations')),
         el('div', { class: 'muted small' }, t('When a conversation is about to fill the model’s memory, its older part is summarised so the same conversation can go on.'))))));
+  out.push(codeSection(s, toggle));
   out.push(voiceSection());
   out.push(mcpSection());
   return out;
+}
+
+/** Code files: the AI may write Python or JavaScript files and ask to run them. */
+function codeSection(s, toggle) {
+  const limit = el('select', { 'aria-label': t('Time limit') }, ...[15, 30, 60, 120, 300].map((n) =>
+    el('option', { value: String(n) }, n < 60 ? t('{n} seconds', { n }) : t('{n} min', { n: n / 60 }))));
+  limit.value = String(s.code_timeout || 30);
+  limit.addEventListener('change', () => { s.code_timeout = Number(limit.value); hooks.saveSettings(); });
+  const python = el('span', { class: 'muted small' + (s.python_path ? ' mono' : '') }, s.python_path || t('Found automatically'));
+  return el('section', { class: 'set-section', 'data-section': 'code' },
+    el('h3', {}, t('Code files')),
+    el('label', { class: 'set-row check' }, toggle('code_enabled', true, render),
+      el('div', { class: 'grow' }, el('strong', {}, t('Let the AI write and run code')),
+        el('div', { class: 'muted small' }, t('For exact calculations and scripts: the AI saves a Python or JavaScript file in the project and puts it on the board. It runs only when you click Run.')))),
+    s.code_enabled === false ? null : el('div', { class: 'set-row' },
+      el('div', { class: 'grow' }, el('strong', {}, t('Time limit')),
+        el('div', { class: 'muted small' }, t('A run that takes longer is stopped.'))),
+      limit),
+    s.code_enabled === false ? null : el('div', { class: 'set-row' },
+      el('div', { class: 'grow' }, el('strong', {}, t('Python')), python),
+      s.python_path ? el('button', { class: 'ghost-btn small', onclick: () => { s.python_path = ''; hooks.saveSettings(); render(); } }, t('Automatic')) : null,
+      el('button', { class: 'ghost-btn small', onclick: async () => {
+        const p = await pickProgram(t('Choose the Python to use')).catch(() => null);
+        if (p) { s.python_path = p; hooks.saveSettings(); render(); }
+      } }, t('Choose…'))));
 }
 
 /** Claude Code (and other MCP agents) can use Patoboard: off unless turned on. */
@@ -408,11 +465,44 @@ function lookTab() {
       el('h3', {}, t('Language')),
       lang,
       el('p', { class: 'muted small' }, t('The whole window switches language and direction; Patoboard restarts its window to apply it.'))),
+    lookOptions(s),
     el('section', { class: 'set-section' },
       el('h3', {}, t('Keyboard shortcuts')),
       el('div', { class: 'set-list shortcuts' }, ...hooks.shortcuts().map(([keys, label]) =>
         el('div', { class: 'set-row' }, el('span', { class: 'grow' }, t(label)), el('kbd', {}, keys))))),
   ];
+}
+
+/** Board, interface and start-up options (Appearance tab). */
+function lookOptions(s) {
+  const toggle = (key, on, after = () => {}) => {
+    const box = el('input', { type: 'checkbox' });
+    box.checked = s[key] === undefined ? on : !!s[key];
+    box.addEventListener('change', () => { s[key] = box.checked; hooks.saveSettings(); hooks.applyTheme(); after(); });
+    return box;
+  };
+  const row = (box, title, what) => el('label', { class: 'set-row check' }, box,
+    el('div', { class: 'grow' }, el('strong', {}, t(title)), el('div', { class: 'muted small' }, t(what))));
+  const sizes = [['small', t('Small')], ['normal', t('Normal')], ['large', t('Large')]];
+  const scale = el('div', { class: 'segmented', role: 'radiogroup', 'aria-label': t('Text size') }, ...sizes.map(([v, label]) =>
+    el('button', { role: 'radio', 'aria-checked': String((s.ui_scale || 'normal') === v),
+      onclick: () => { s.ui_scale = v; hooks.saveSettings(); hooks.applyTheme(); render(); } }, label)));
+  return el('div', {},
+    el('section', { class: 'set-section' },
+      el('h3', {}, t('Board')),
+      row(toggle('grid', true), 'Show the dot grid', 'The dots on the board’s paper.'),
+      row(toggle('snap', true), 'Snap to the grid', 'Shapes line up as you move them; hold ⌥ to place one freely.')),
+    el('section', { class: 'set-section' },
+      el('h3', {}, t('Interface')),
+      el('div', { class: 'set-row' },
+        el('div', { class: 'grow' }, el('strong', {}, t('Text size')),
+          el('div', { class: 'muted small' }, t('The size of the panels, menus and buttons.'))),
+        scale),
+      row(toggle('duck_motion', true), 'Duck animations', 'The duck swims while the AI works and writes; off, it stays still.')),
+    el('section', { class: 'set-section' },
+      el('h3', {}, t('Start-up')),
+      row(toggle('reopen_last', true), 'Reopen the last project', 'Patoboard opens the project you had open when you quit.'),
+      row(toggle('update_check', false), 'Check for updates at start', 'Asks GitHub whether a newer version is out (only the request leaves your computer).')));
 }
 
 // ----- About -----------------------------------------------------------------

@@ -17,6 +17,8 @@ pub struct Files {
     pub search: bool,
     /// The model's memory in tokens: long tool work is condensed to stay inside it.
     pub ctx: usize,
+    /// Code files may be written and run (Settings → Code files).
+    pub code: bool,
 }
 
 /// For the last message: (offer the board tools, it clearly asks for a change).
@@ -43,6 +45,7 @@ pub async fn web_look_up(
     port: u16,
     question: &str,
     removed: &[String],
+    use_sources: crate::websearch::Sources,
     cancel: &AtomicBool,
     mut shown: impl FnMut(&str, &str),
 ) -> Vec<crate::websearch::Hit> {
@@ -69,6 +72,10 @@ pub async fn web_look_up(
         if lang == "en" {
             english = Some(q.clone());
         }
+        // Wikipedia off: the subject's name is still needed for Wikidata.
+        if !use_sources.wikipedia {
+            continue;
+        }
         shown("Wikipedia", &q);
         // Wikipedia's search returns loosely related pages too ("Human microbiome" for a diabetes
         // question): a title must share a word with the query or the question.
@@ -85,7 +92,7 @@ pub async fn web_look_up(
         hits.extend(crate::websearch::pages(&chosen, lang).await);
     }
     // Wikidata: the subject's facts (dates, places, people, numbers…), named in the question's language.
-    if !cancel.load(Ordering::Relaxed) {
+    if use_sources.wikidata && !cancel.load(Ordering::Relaxed) {
         if let Some(q) = english.clone().or(own_query) {
             shown("Wikidata", &q);
             if let Some(h) = crate::wikidata::facts(&q, own).await {
@@ -98,14 +105,14 @@ pub async fn web_look_up(
     }
     // Journal articles: searched in English (the language of nearly all of them), by topic
     // ("caffeine sleep quality") rather than by a subject's name.
-    if fit.research && !cancel.load(Ordering::Relaxed) {
+    if fit.research && (use_sources.pubmed || use_sources.openalex) && !cancel.load(Ordering::Relaxed) {
         if let Some(q) = search_query(port, question, "en", cancel).await.or(english) {
             let mut found = Vec::new();
-            if fit.medical {
+            if fit.medical && use_sources.pubmed {
                 shown("PubMed", &q);
                 found.extend(crate::scholar::pubmed(&q, 6).await);
             }
-            if !cancel.load(Ordering::Relaxed) {
+            if use_sources.openalex && !cancel.load(Ordering::Relaxed) {
                 shown("OpenAlex", &q);
                 found.extend(crate::scholar::openalex(&q, 6).await);
             }
@@ -637,7 +644,7 @@ pub async fn run<F: std::future::Future<Output = Value>>(
     let mut tool_list = tools::definitions(files.search, editing);
     // Code files: offered when asked for, or when one is on the board to run again.
     let code_on_board = board.items.iter().any(|i| i.file.as_deref().is_some_and(|f| crate::code::check_path(f).is_ok()));
-    if crate::code::wanted(&question) || (editing && code_on_board) {
+    if files.code && (crate::code::wanted(&question) || (editing && code_on_board)) {
         if let (Some(list), Some(more)) = (tool_list.as_array_mut(), tools::code_tools().as_array()) {
             list.extend(more.iter().cloned());
         }
@@ -1353,7 +1360,7 @@ mod tests {
                 port,
                 chat::build(&system, &history, 8192, None),
                 tools::Board::from_xml(crate::board::STARTER_BOARD),
-                Files { root: tmp.clone(), listed: Vec::new(), search: false, ctx: 8192 },
+                Files { root: tmp.clone(), listed: Vec::new(), search: false, ctx: 8192, code: true },
                 Vec::new(),
                 false,
                 &cancel,
@@ -1422,7 +1429,7 @@ mod tests {
             let mut seen: Vec<Value> = Vec::new();
             let t = Instant::now();
             let out = run(port, chat::build(&system, &[msg(q)], 8192, None), tools::Board::default(),
-                Files { root: root.clone(), listed: listed.clone(), search: false, ctx: 8192 }, vec!["docs/spec.md".into()], false, &cancel, |_, _| {},
+                Files { root: root.clone(), listed: listed.clone(), search: false, ctx: 8192, code: true }, vec!["docs/spec.md".into()], false, &cancel, |_, _| {},
                 |calls: Vec<Value>| {
                     seen.extend(calls.iter().cloned());
                     let out = Value::Array(calls.iter().map(|c| {
@@ -1448,7 +1455,7 @@ mod tests {
             let found: Vec<String> = passages.iter().map(|p| p.0.clone()).collect();
             let t = Instant::now();
             let out = run(port, chat::build(&system, &[msg(q2)], 8192, None), tools::Board::default(),
-                Files { root: root.clone(), listed: listed.clone(), search: true, ctx: 8192 }, found, false, &cancel, |e, p| {
+                Files { root: root.clone(), listed: listed.clone(), search: true, ctx: 8192, code: true }, found, false, &cancel, |e, p| {
                     if e == "ai-status" { eprintln!("  {p}"); }
                 },
                 |_calls: Vec<Value>| async { json!([]) }).await.unwrap();
@@ -1488,7 +1495,7 @@ mod tests {
             let mut seen: Vec<Value> = Vec::new();
             let t = Instant::now();
             let out = run(port, chat::build(&system, &history, 8192, None), tools::Board::from_xml(crate::board::STARTER_BOARD),
-                Files { root: tmp.clone(), listed: Vec::new(), search: false, ctx: 8192 }, Vec::new(), false, &cancel,
+                Files { root: tmp.clone(), listed: Vec::new(), search: false, ctx: 8192, code: true }, Vec::new(), false, &cancel,
                 |e, p| if e == "ai-status" && p["state"] == "checking" { eprintln!("  (asked: is it all there?)") },
                 |calls: Vec<Value>| {
                     seen.extend(calls.iter().cloned());
@@ -1536,7 +1543,7 @@ mod tests {
                 let wanted = crate::websearch::asks_to_search(&q) || needs_real_facts(port, &one, &c).await;
                 eprintln!("  needs facts: {wanted}");
                 if wanted {
-                    for h in web_look_up(port, &q, &[], &c, |site, q| eprintln!("  {site}: {q}")).await {
+                    for h in web_look_up(port, &q, &[], Default::default(), &c, |site, q| eprintln!("  {site}: {q}")).await {
                         eprintln!("  page: {} {}", h.title, h.url);
                         web.push((h.title, h.url, h.text));
                     }
@@ -1555,7 +1562,7 @@ mod tests {
             let mut n = 0;
             let t = Instant::now();
             let out = run(port, chat::build(&system, &history, 8192, None), tools::Board::from_xml(&xml),
-                Files { root: tmp.clone(), listed: Vec::new(), search: false, ctx: 8192 }, Vec::new(), think, &cancel,
+                Files { root: tmp.clone(), listed: Vec::new(), search: false, ctx: 8192, code: true }, Vec::new(), think, &cancel,
                 |e, p| if e == "ai-status" { eprintln!("  status {}", p["state"]) },
                 |calls: Vec<Value>| {
                     for c in &calls { eprintln!("  CALL {}", c); }
@@ -1814,7 +1821,7 @@ mod scenarios {
                 let mut k = 0;
                 let t = Instant::now();
                 let out = run(port, chat::build(&system, &history, 8192, None), tools::Board::from_xml(case.board),
-                    Files { root: tmp.clone(), listed: Vec::new(), search: false, ctx: 8192 }, Vec::new(), think, &cancel, |_, _| {},
+                    Files { root: tmp.clone(), listed: Vec::new(), search: false, ctx: 8192, code: true }, Vec::new(), think, &cancel, |_, _| {},
                     |calls: Vec<Value>| {
                         seen.extend(calls.iter().cloned());
                         let res = Value::Array(calls.iter().map(|c| {
@@ -1861,7 +1868,7 @@ mod look_up_tests {
             let port = engine.ensure(&server.path, &model, 8192, &tmp.join("engine.log")).await.unwrap();
             let c = std::sync::atomic::AtomicBool::new(false);
             let q = std::env::var("PATOBOARD_Q").unwrap();
-            for h in super::web_look_up(port, &q, &[], &c, |s, q| eprintln!("  {s}: {q}")).await { eprintln!("  HIT {} {} {}", h.title, h.url, h.text.len()); }
+            for h in super::web_look_up(port, &q, &[], Default::default(), &c, |s, q| eprintln!("  {s}: {q}")).await { eprintln!("  HIT {} {} {}", h.title, h.url, h.text.len()); }
             engine.stop();
         });
     }

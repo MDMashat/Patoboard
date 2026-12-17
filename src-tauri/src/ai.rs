@@ -310,6 +310,10 @@ struct Ask {
     search: bool,
     web: bool,
     autocompact: bool,
+    length: String,
+    answer_lang: String,
+    sources: crate::websearch::Sources,
+    code: bool,
     language: String,
 }
 
@@ -340,6 +344,15 @@ fn gather(state: &AppState, project: &str, session: &str, board: &str) -> CmdRes
         search: inner.store.settings.ai_search,
         web: inner.store.settings.ai_web,
         autocompact: inner.store.settings.ai_autocompact,
+        length: inner.store.settings.ai_length.clone(),
+        answer_lang: inner.store.settings.ai_answer_lang.clone(),
+        sources: crate::websearch::Sources {
+            wikipedia: inner.store.settings.src_wikipedia,
+            wikidata: inner.store.settings.src_wikidata,
+            pubmed: inner.store.settings.src_pubmed,
+            openalex: inner.store.settings.src_openalex,
+        },
+        code: inner.store.settings.code_enabled,
         language: inner.store.settings.language.clone(),
         ctx: inner.store.settings.ai_context.clamp(8192, 131072),
     })
@@ -552,7 +565,7 @@ async fn answer(
                 let _ = app.emit("ai-status", json!({"request": request, "state": "web", "detail": q, "site": site, "model": model.name}));
             };
             let removed: Vec<String> = ask.session.refs.iter().filter(|r| r.removed).map(|r| r.url.clone()).collect();
-            for h in agent::web_look_up(port, &question_text, &removed, cancel, shown).await {
+            for h in agent::web_look_up(port, &question_text, &removed, ask.sources, cancel, shown).await {
                 let _ = app.emit("ai-source", json!({"request": request, "rel": h.url}));
                 sources.push(h.url.clone());
                 cites.push(h.cite.clone());
@@ -610,6 +623,8 @@ async fn answer(
     if let Some(fact) = &remembered {
         system.push_str(&format!("\n\nYou just saved this to the project's memory, as the user asked: \"{fact}\". Confirm it in one short sentence."));
     }
+    // Settings → Answers: how long, and in which language.
+    system.push_str(&answer_style(&ask.length, &ask.answer_lang));
     if model.mmproj.as_ref().is_some_and(|p| p.is_file()) {
         system.push_str("\n\nYou can see images. Images attached to the user's message are the part of the board they selected, \
                          or image files they mentioned. Describe what you see when it helps; don't guess what you can't see.");
@@ -700,7 +715,7 @@ async fn answer(
         port,
         messages,
         board,
-        agent::Files { root: ask.root.clone(), listed, search: ask.search, ctx: ask.ctx as usize },
+        agent::Files { root: ask.root.clone(), listed, search: ask.search, ctx: ask.ctx as usize, code: ask.code },
         sources,
         ask.thinking,
         cancel,
@@ -1055,6 +1070,22 @@ pub async fn summarize_session(
         .map_err(|e| e.to_string())
 }
 
+/// Instructions for the answers' length and language, from Settings → Answers.
+fn answer_style(length: &str, lang: &str) -> String {
+    let mut s = String::new();
+    match length {
+        "short" => s.push_str("\n\nKeep answers short: two or three sentences, or a short list, unless asked for more."),
+        "detailed" => s.push_str("\n\nGive detailed answers: explain each point, with examples where they help."),
+        _ => {}
+    }
+    match lang {
+        "en" => s.push_str("\n\nAlways answer in English, whatever the language of the question (board labels you write too)."),
+        "ar" => s.push_str("\n\nAlways answer in Arabic, whatever the language of the question (board labels you write too)."),
+        _ => {}
+    }
+    s
+}
+
 /// Cuts the sources' texts so the prompt fits in `ctx` tokens next to `fixed` tokens of
 /// instructions, board, tools and question, with room for the answer. Sources too short to be
 /// useful are dropped from the end (the first ones are the best).
@@ -1384,6 +1415,14 @@ pub async fn speaker_notes(ai: tauri::State<'_, Ai>, state: tauri::State<'_, App
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn answer_style_from_settings() {
+        assert_eq!(super::answer_style("normal", "auto"), "");
+        assert!(super::answer_style("short", "auto").contains("short"));
+        assert!(super::answer_style("detailed", "ar").contains("detailed") && super::answer_style("detailed", "ar").contains("Arabic"));
+        assert!(super::answer_style("normal", "en").contains("English"));
+    }
+
     #[test]
     fn board_questions_are_answered_from_the_board() {
         assert!(super::about_the_board("اشرح لي بالتفصيل خطوات المخطط على اللوحة"));

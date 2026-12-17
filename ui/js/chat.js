@@ -81,6 +81,7 @@ async function reply() {
 export function stop() {
   if (!live) return;
   for (const run of live.runs || []) if (run.state === 'asking') run.decide(false);
+  for (const plan of live.plans || []) if (plan.state === 'asking') plan.decide(false);
   invoke('ai_stop', { request: live.request });
   hooks.stopBoard();
 }
@@ -134,6 +135,29 @@ export async function askToRun(request, call) {
   }
 }
 
+/** The AI's planned board changes, shown before they are made (Settings → Answers):
+ *  resolves true for Apply, false for Skip (or Stop). */
+export async function askToApply(request, calls) {
+  if (!live || live.request !== request) return false;
+  const plan = { steps: calls.map((c) => c.step), state: 'asking' };
+  live.plans = [...(live.plans || []), plan];
+  updateLive();
+  const ok = await new Promise((resolve) => { plan.decide = resolve; });
+  plan.state = ok ? 'applied' : 'skipped';
+  updateLive();
+  return ok;
+}
+
+function planCard(plan) {
+  return el('div', { class: 'run-card plan-card' },
+    el('div', { class: 'run-head' }, el('span', { class: 'run-ic' }, '✎'),
+      el('strong', {}, plan.state === 'asking' ? t('Make these changes to the board?') : plan.state === 'applied' ? t('Changes made') : t('Changes skipped'))),
+    el('ol', { class: 'plan-steps' }, ...plan.steps.map((s) => el('li', { dir: 'auto' }, stepLabel(s)))),
+    plan.state === 'asking' ? el('div', { class: 'run-actions' },
+      el('button', { class: 'ghost-btn small', onclick: () => plan.decide(false) }, t('Skip')),
+      el('button', { class: 'primary small', onclick: () => plan.decide(true) }, t('Apply'))) : null);
+}
+
 /** The card for one run: the code, then Run / Don't run, then what it printed. */
 function runCard(run) {
   const head = el('div', { class: 'run-head' },
@@ -148,8 +172,8 @@ function runCard(run) {
   if (run.state === 'asking') {
     const mac = document.documentElement.dataset.platform === 'mac';
     parts.push(el('p', { class: 'muted small' }, mac
-      ? t('It runs in the project folder for at most 30 seconds, with no network, and can only change files inside the project.')
-      : t('It runs in the project folder for at most 30 seconds. Only run code you are happy to run on this computer.')),
+      ? t('It runs in the project folder for at most {s} seconds, with no network, and can only change files inside the project.', { s: S().settings?.code_timeout || 30 })
+      : t('It runs in the project folder for at most {s} seconds. Only run code you are happy to run on this computer.', { s: S().settings?.code_timeout || 30 })),
       el('div', { class: 'run-actions' },
         el('button', { class: 'ghost-btn small', onclick: () => run.decide(false) }, t('Don’t run')),
         el('button', { class: 'primary small', onclick: () => run.decide(true) }, t('Run'))));
@@ -574,6 +598,7 @@ function writesRtl(text) {
 function fillLive(node) {
   const parts = [aiName(live.model)];
   if (live.steps.length) parts.push(editsCard(live.steps, { liveCard: true }));
+  for (const plan of live.plans || []) parts.push(planCard(plan));
   for (const run of live.runs || []) parts.push(runCard(run));
   const doing = { reading: 'Reading', searching: 'Searching the project’s files', web: 'Searching sources' }[live.phase];
   if (doing && !live.text) {
