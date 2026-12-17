@@ -11,9 +11,10 @@ const view = $('view-assets');
 let hooks = { state: () => ({}), open() {}, locate() {}, addFiles() {} };
 export function init(h) { hooks = { ...hooks, ...h }; }
 
+// The same colours as the file chips in the chat and the projects panel (style.css, --kind-…).
 const KIND_COLOR = {
-  pdf: '#E5484D', image: '#1F8A70', markdown: '#3F3E3B', text: '#6B6A66', code: '#C25E1B',
-  audio: '#8E4EC6', video: '#0091FF', other: '#8A8984',
+  pdf: 'var(--kind-pdf)', image: 'var(--kind-image)', markdown: 'var(--kind-markdown)', text: 'var(--kind-text)', code: 'var(--kind-code)',
+  audio: 'var(--kind-audio)', video: 'var(--kind-video)', other: 'var(--kind-other)',
 };
 const ADD = '<path d="M12 5v14M5 12h14"></path>';
 const LOCATE = '<circle cx="12" cy="12" r="7"></circle><circle cx="12" cy="12" r="2"></circle><path d="M12 2v3M12 19v3M2 12h3M19 12h3"></path>';

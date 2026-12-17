@@ -346,7 +346,7 @@ export function showByLabels(labels) {
   graph.setSelectionCells(cells);
   graph.scrollCellToVisible(cells[0], true);
   const glows = cells.map((c) => {
-    const h = new win.mxCellHighlight(graph, dark ? '#FFB02E' : '#E0860B', 4);
+    const h = new win.mxCellHighlight(graph, dark ? '#EDEBE7' : '#1F1E1C', 4);
     h.highlight(graph.view.getState(c));
     return h;
   });
@@ -628,7 +628,7 @@ html.pb-dark .mxRubberband { border-color: #C2BFB9 !important; background: rgba(
 .geSearchSidebar input { border-radius: 8px !important; border: 1px solid rgba(40,30,10,.15) !important; }
 `;
 
-/** Selection handles, guides and hover arrows in Patoboard's ink, not the editor's blue (amber is kept for the AI). */
+/** Selection handles, guides and hover arrows in Patoboard's ink, not the editor's blue. */
 function accentColors(win) {
   const amber = dark ? '#C2BFB9' : '#4F4C46';
   const C = win.mxConstants;
