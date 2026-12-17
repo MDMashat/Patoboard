@@ -755,7 +755,9 @@ button.cpill:hover { color: var(--text); }
   transform: rotate(-45deg); transition: transform 0.15s; margin-inline-end: 3px; }
 [dir="rtl"] .fmt-fold > summary::after { transform: rotate(135deg); }
 .fmt-fold[open] > summary::after { transform: rotate(45deg); }
-.fmt-fold:not([open]) { gap: 0; }
+/* WebKit doesn't lay out <details> as a flex column: space the rows by hand. */
+.fmt-fold { display: block; }
+.fmt-fold > :not(summary) { margin-top: 9px; }
 .fmt-fold[open] > summary { margin-bottom: 1px; }
 
 /* Project assets */

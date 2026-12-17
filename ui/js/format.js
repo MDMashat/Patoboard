@@ -137,8 +137,11 @@ export function render() {
       el('p', { class: 'muted' }, t('Select shapes or arrows on the board to change their colours, text and lines.'))));
     return;
   }
-  const scroll = view.scrollTop;
-  const redraw = () => queueMicrotask(() => { render(); view.scrollTop = scroll; });
+  // Redrawn after every change: the same selection keeps its place in the tab.
+  const key = board.selectedIds().join(',');
+  const scroll = key === lastKey ? view.scrollTop : 0;
+  lastKey = key;
+  const redraw = () => queueMicrotask(render);
   const set = (values, opts) => { board.setStyles(values, opts); redraw(); };
   const st = s.style, sh = s.shapeStyle, ar = s.arrowStyle;
   const what = s.count === 1 ? (s.arrows ? t('1 arrow') : t('1 shape')) : t('{n} items', { n: s.count });
@@ -262,4 +265,6 @@ export function render() {
       el('button', { class: 'ghost-btn small', onclick: () => board.arrange('back') }, t('Send to back')))]));
 
   view.replaceChildren(...out);
+  view.scrollTop = scroll;
 }
+let lastKey = '';
