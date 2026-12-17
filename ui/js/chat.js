@@ -548,6 +548,12 @@ function liveTurn() {
   return node;
 }
 
+/** Whether a line is written right to left: its first letter is Arabic (or Hebrew). */
+function writesRtl(text) {
+  const m = /[\p{L}]/u.exec(text || '');
+  return !!m && /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/.test(m[0]);
+}
+
 function fillLive(node) {
   const parts = [aiName(live.model)];
   if (live.steps.length) parts.push(editsCard(live.steps, { liveCard: true }));
@@ -587,8 +593,13 @@ function fillLive(node) {
     chipify(body);
     // The caret goes at the end of the last line, inside its paragraph or list item.
     let tail = body;
-    while (tail.lastElementChild && !['PRE', 'HR'].includes(tail.lastElementChild.tagName)) tail = tail.lastElementChild;
-    tail.append(el('span', { class: 'caret' }));
+    // Only into blocks (paragraph, list, item): inside bold or a link it would sit mid-line.
+    const BLOCKS = ['P', 'UL', 'OL', 'LI', 'BLOCKQUOTE', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'TABLE', 'TBODY', 'TR', 'TD', 'TH'];
+    while (tail.lastElementChild && BLOCKS.includes(tail.lastElementChild.tagName)) tail = tail.lastElementChild;
+    // The duck writes: it swims along at the end of the text, facing the way the message is
+    // written (the message box takes its direction from its first letter, dir="auto"). The duck
+    // image faces left, as in Arabic; left-to-right text turns it round.
+    tail.append(el('span', { class: 'duck caret-duck' + (writesRtl(body.textContent) ? '' : ' ltr'), 'aria-hidden': 'true' }));
     parts.push(body);
   }
   if (live.sources.length) parts.push(sourcesRow(live.sources));

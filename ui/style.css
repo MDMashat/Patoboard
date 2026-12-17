@@ -789,12 +789,17 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--ink); }
 .duck.big { width: 48px; height: 48px; }
 /* While the AI works (and in the empty chat's hello) the duck swims: it bobs, flicks its tail
    and blinks. With Reduce Motion on it stays still. */
-.duck.big, .thinking .duck.bob { background-image: url(img/duck-swim.svg); }
-:root[data-theme="dark"] .duck.big, :root[data-theme="dark"] .thinking .duck.bob { background-image: url(img/duck-swim-dark.svg); }
-.thinking .duck.bob { width: 16px; height: 16px; }
+.duck.big, .thinking .duck.bob, .caret-duck { background-image: url(img/duck-swim.svg); }
+:root[data-theme="dark"] .duck.big, :root[data-theme="dark"] .thinking .duck.bob, :root[data-theme="dark"] .caret-duck { background-image: url(img/duck-swim-dark.svg); }
+/* Big enough to see while the AI works. */
+.thinking { gap: 10px; }
+.thinking .duck.bob { width: 26px; height: 26px; }
+/* The writing duck in place of a text cursor. */
+.caret-duck { width: 18px; height: 18px; margin-inline-start: 4px; vertical-align: -4px; }
+.caret-duck.ltr { transform: scaleX(-1); }
 @media (prefers-reduced-motion: reduce) {
-  .duck.big, .thinking .duck.bob { background-image: url(img/duck.svg); }
-  :root[data-theme="dark"] .duck.big, :root[data-theme="dark"] .thinking .duck.bob { background-image: url(img/duck-dark.svg); }
+  .duck.big, .thinking .duck.bob, .caret-duck { background-image: url(img/duck.svg); }
+  :root[data-theme="dark"] .duck.big, :root[data-theme="dark"] .thinking .duck.bob, :root[data-theme="dark"] .caret-duck { background-image: url(img/duck-dark.svg); }
 }
 .nb-ai { display: flex; align-items: center; gap: 8px; color: var(--text); font-weight: 600; }
 .nb-ai .duck { width: 16px; height: 16px; }
