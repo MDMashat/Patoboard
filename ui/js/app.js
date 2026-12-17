@@ -7,6 +7,7 @@ import * as chat from './chat.js';
 import * as settings from './settings.js';
 import * as mention from './mention.js';
 import * as palette from './palette.js';
+import * as dropdowns from './select.js';
 import { micButton } from './voice.js';
 import * as present from './present.js';
 import * as format from './format.js';
@@ -1539,6 +1540,7 @@ const settingsHooks = {
     location.reload();
   },
 };
+dropdowns.init();
 palette.init({
   items: paletteItems,
   ask: (q) => { showTab('chat'); if (q) chat.send(q); else $('chat-input').focus(); },

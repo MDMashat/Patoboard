@@ -941,7 +941,10 @@ export function selectionStyle() {
   const first = styleOf(cells[0]);
   const shape = shapes[0] ? styleOf(shapes[0]) : {};
   const fontStyle = Number(first.fontStyle || 0);
+  const arrow = arrows[0] ? styleOf(arrows[0]) : {};
   return {
+    // The raw styles, for the Format tab's other controls.
+    style: first, shapeStyle: shape, arrowStyle: arrow,
     count: cells.length, shapes: shapes.length, arrows: arrows.length,
     fill: shape.fillColor ?? null, stroke: first.strokeColor ?? null, font: first.fontColor ?? null,
     fontSize: Number(first.fontSize || 12), bold: !!(fontStyle & 1), italic: !!(fontStyle & 2), underline: !!(fontStyle & 4),
@@ -960,7 +963,25 @@ export function setStyle(key, value, { only } = {}) {
   if (cells.length) graph.setCellStyles(key, value, cells);
 }
 
-/** Bold (1), italic (2) or underline (4) on or off for the selection. */
+/** Sets several style values on the selection as one undo step; null removes a value. */
+export function setStyles(values, { only } = {}) {
+  if (!ui) return;
+  const graph = ui.editor.graph, model = graph.getModel();
+  let cells = graph.getSelectionCells();
+  if (only === 'shapes') cells = cells.filter((c) => model.isVertex(c));
+  if (only === 'arrows') cells = cells.filter((c) => model.isEdge(c));
+  if (!cells.length) return;
+  model.beginUpdate();
+  try { for (const [k, v] of Object.entries(values)) graph.setCellStyles(k, v, cells); } finally { model.endUpdate(); }
+}
+
+/** Runs one of the editor's own style commands (copyStyle, pasteStyle, editStyle, …). */
+export function styleCommand(name) {
+  const a = ui?.actions.get(name);
+  if (a && a.isEnabled()) a.funct();
+}
+
+/** Bold (1), italic (2), underline (4) or strikethrough (8) on or off for the selection. */
 export function toggleFontStyle(bit) {
   if (!ui) return;
   const graph = ui.editor.graph;

@@ -467,7 +467,9 @@ fn releases_api() -> String {
     if let Ok(url) = std::env::var("PATOBOARD_UPDATE_API") {
         return url;
     }
-    format!("https://api.github.com/repos/{REPO}/releases/latest")
+    // The list, not /releases/latest: "latest" leaves out pre-releases, and beta testers should
+    // hear about the next beta too.
+    format!("https://api.github.com/repos/{REPO}/releases?per_page=20")
 }
 
 /// What GitHub's answer means for this app. The download page is always one of this
@@ -482,6 +484,28 @@ fn update_info(status: u16, v: &serde_json::Value, current: &str) -> CmdResult<s
     if !(200..300).contains(&status) {
         return Err("UPDATE_BUSY".into());
     }
+    // A list of releases: the highest published version (pre-releases included). An empty list
+    // is no release yet.
+    let picked;
+    let v = if let Some(list) = v.as_array() {
+        let ver = |r: &serde_json::Value| r["tag_name"].as_str().unwrap_or("").trim().trim_start_matches('v').to_string();
+        let best = list
+            .iter()
+            .filter(|r| !r["draft"].as_bool().unwrap_or(false) && !ver(r).is_empty())
+            .fold(None::<&serde_json::Value>, |best, r| match best {
+                Some(b) if !newer_version(&ver(r), &ver(b)) => Some(b),
+                _ => Some(r),
+            });
+        match best {
+            Some(b) => {
+                picked = b.clone();
+                &picked
+            }
+            None => return Ok(serde_json::json!({"current": current, "latest": current, "newer": false, "url": releases})),
+        }
+    } else {
+        v
+    };
     let tag = v["tag_name"].as_str().unwrap_or("").trim().trim_start_matches('v').to_string();
     if tag.is_empty() {
         return Err("UPDATE_BUSY".into());
@@ -534,6 +558,16 @@ mod update_tests {
         assert_eq!(update_info(403, &json!({"message": "rate limit"}), "0.2.0").unwrap_err(), "UPDATE_BUSY");
         assert_eq!(update_info(503, &serde_json::Value::Null, "0.2.0").unwrap_err(), "UPDATE_BUSY");
         assert_eq!(update_info(200, &json!({}), "0.2.0").unwrap_err(), "UPDATE_BUSY");
+        // The list of releases: the highest published one, pre-releases included, drafts not.
+        let list = json!([
+            {"tag_name": "v0.4.0", "draft": true, "html_url": page},
+            {"tag_name": "v0.3.0", "prerelease": true, "html_url": page},
+            {"tag_name": "v0.2.1", "html_url": page},
+        ]);
+        let r = update_info(200, &list, "0.2.1").unwrap();
+        assert_eq!((r["latest"].as_str(), r["newer"].as_bool()), (Some("0.3.0"), Some(true)));
+        let r = update_info(200, &json!([]), "0.2.1").unwrap();
+        assert_eq!(r["newer"], false);
     }
 }
 
