@@ -463,8 +463,7 @@ function aboutTab() {
         newer
           ? el('button', { class: 'primary small', onclick: () => invoke('open_url', { url: update.info.url }).catch(() => {}) }, t('Download {v}', { v: update.info.latest }))
           : el('button', { class: 'primary small about-update', disabled: update?.state === 'checking', onclick: checkUpdate }, icon(REFRESH), t('Check for updates'))),
-      updateStatus(),
-      el('p', { class: 'about-made' }, t('Made by Mouhamad D. Mashat with Claude Code'), ' · ', t('Apache-2.0 licence'))),
+      updateStatus()),
     el('section', { class: 'about-group' },
       fold(t('Built with'), [
         row('draw.io', 'The whiteboard editor', 'Apache-2.0'),
