@@ -170,6 +170,8 @@ const AR = {
   'Board name (optional when you describe it)': 'اسم اللوحة (اختياري عند الوصف)',
   '…or start from': '…أو ابدأ من',
   'Search or ask…': 'ابحث أو اسأل…',
+  'Can’t reach GitHub. Check your internet connection and try again.': 'تعذّر الوصول إلى GitHub. تحقّق من اتصالك بالإنترنت ثم حاول مجددًا.',
+  'GitHub isn’t answering right now. Try again in a few minutes.': 'لا يستجيب GitHub الآن. حاول مجددًا بعد بضع دقائق.',
   'Drag to move the chat to the other side': 'اسحب لنقل المحادثة إلى الجهة الأخرى',
   'Move the chat to the other side': 'انقل المحادثة إلى الجهة الأخرى',
   'Move the chat to the right': 'انقل المحادثة إلى اليمين',

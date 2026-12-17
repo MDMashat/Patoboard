@@ -422,13 +422,17 @@ async function checkUpdate() {
 function updateRow() {
   let text = t('Check whether a newer version is on GitHub.'), action = el('button', { class: 'ghost-btn small', onclick: checkUpdate }, t('Check for updates'));
   if (update?.state === 'checking') { text = t('Checking…'); action = null; }
-  else if (update?.state === 'error') text = update.error;
+  else if (update?.state === 'error') {
+    text = /UPDATE_OFFLINE/.test(update.error) ? t('Can’t reach GitHub. Check your internet connection and try again.')
+      : /UPDATE_BUSY/.test(update.error) ? t('GitHub isn’t answering right now. Try again in a few minutes.')
+      : update.error;
+  }
   else if (update?.state === 'done' && update.info.newer) {
     text = t('Version {v} is available. Download it, quit Patoboard and replace the app; your projects stay as they are.', { v: update.info.latest });
     action = el('button', { class: 'primary small', onclick: () => invoke('open_url', { url: update.info.url }).catch(() => {}) }, t('Download {v}', { v: update.info.latest }));
   } else if (update?.state === 'done') text = t('Patoboard is up to date.');
   return el('div', { class: 'set-row' },
-    el('div', { class: 'grow' }, el('strong', {}, t('Updates')), el('div', { class: 'muted small' }, text)), action);
+    el('div', { class: 'grow' }, el('strong', {}, t('Updates')), el('div', { class: 'muted small wrap' }, text)), action);
 }
 
 function aboutTab() {

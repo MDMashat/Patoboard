@@ -439,33 +439,92 @@ fn app_version() -> String {
 async fn check_update() -> CmdResult<serde_json::Value> {
     let client = web::client(12)?;
     let resp = client
-        .get(format!("https://api.github.com/repos/{REPO}/releases/latest"))
+        .get(releases_api())
         .header("Accept", "application/vnd.github+json")
         .send()
         .await
-        .map_err(|e| format!("Could not reach GitHub: {e}"))?;
-    let current = env!("CARGO_PKG_VERSION");
-    if resp.status() == reqwest::StatusCode::NOT_FOUND {
-        return Ok(serde_json::json!({"current": current, "latest": current, "newer": false, "url": format!("https://github.com/{REPO}/releases")}));
+        .map_err(|_| "UPDATE_OFFLINE".to_string())?;
+    let status = resp.status().as_u16();
+    let body: serde_json::Value = resp.json().await.unwrap_or(serde_json::Value::Null);
+    update_info(status, &body, env!("CARGO_PKG_VERSION"))
+}
+
+/// Where the latest release is asked for. Test builds can point it at a stand-in server
+/// (PATOBOARD_UPDATE_API), to try the "new version" case without publishing anything; release
+/// builds always ask GitHub.
+fn releases_api() -> String {
+    #[cfg(debug_assertions)]
+    if let Ok(url) = std::env::var("PATOBOARD_UPDATE_API") {
+        return url;
     }
-    if !resp.status().is_success() {
-        return Err(format!("GitHub answered {}", resp.status()));
+    format!("https://api.github.com/repos/{REPO}/releases/latest")
+}
+
+/// What GitHub's answer means for this app. The download page is always one of this
+/// repository's pages on GitHub (never an address taken blindly from the answer).
+fn update_info(status: u16, v: &serde_json::Value, current: &str) -> CmdResult<serde_json::Value> {
+    let releases = format!("https://github.com/{REPO}/releases");
+    // No release published yet.
+    if status == 404 {
+        return Ok(serde_json::json!({"current": current, "latest": current, "newer": false, "url": releases}));
     }
-    let v: serde_json::Value = resp.json().await.map_err(err)?;
-    let tag = v["tag_name"].as_str().unwrap_or("").trim_start_matches('v').to_string();
+    // Busy, limited (GitHub allows 60 checks an hour without an account) or down: try later.
+    if !(200..300).contains(&status) {
+        return Err("UPDATE_BUSY".into());
+    }
+    let tag = v["tag_name"].as_str().unwrap_or("").trim().trim_start_matches('v').to_string();
+    if tag.is_empty() {
+        return Err("UPDATE_BUSY".into());
+    }
+    let url = v["html_url"].as_str().filter(|u| u.starts_with(&format!("{releases}/"))).map(String::from).unwrap_or(releases);
     Ok(serde_json::json!({
         "current": current,
         "latest": tag,
         "newer": newer_version(&tag, current),
-        "url": v["html_url"].as_str().unwrap_or(""),
+        "url": url,
         "notes": v["body"].as_str().unwrap_or(""),
     }))
 }
 
-/// Whether version `a` ("0.2.0") is newer than `b`.
+/// Whether version `a` ("0.2.0") is newer than `b`, number by number (0.10.0 is newer than 0.9.0).
 fn newer_version(a: &str, b: &str) -> bool {
     let parts = |s: &str| s.split(['.', '-']).take(3).map(|p| p.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
     parts(a) > parts(b)
+}
+
+#[cfg(test)]
+mod update_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn compares_versions_number_by_number() {
+        assert!(newer_version("0.2.0", "0.1.0"));
+        assert!(newer_version("0.10.0", "0.9.0"));
+        assert!(newer_version("1.0.0", "0.99.99"));
+        assert!(!newer_version("0.2.0", "0.2.0"));
+        assert!(!newer_version("0.1.9", "0.2.0"));
+        assert!(!newer_version("0.2.0-beta", "0.2.0"), "a pre-release of the same version is not newer");
+    }
+
+    #[test]
+    fn reads_github_answers() {
+        let page = format!("https://github.com/{REPO}/releases/tag/v0.3.0");
+        let r = update_info(200, &json!({"tag_name": "v0.3.0", "html_url": page, "body": "Notes"}), "0.2.0").unwrap();
+        assert_eq!((r["latest"].as_str(), r["newer"].as_bool(), r["url"].as_str()), (Some("0.3.0"), Some(true), Some(page.as_str())));
+        let r = update_info(200, &json!({"tag_name": "v0.2.0", "html_url": page}), "0.2.0").unwrap();
+        assert_eq!(r["newer"], false);
+        // No release yet: up to date, pointing at the releases page.
+        let r = update_info(404, &serde_json::Value::Null, "0.2.0").unwrap();
+        assert_eq!((r["newer"].as_bool(), r["url"].as_str()), (Some(false), Some(format!("https://github.com/{REPO}/releases").as_str())));
+        // A download page elsewhere is never opened: the releases page instead.
+        let r = update_info(200, &json!({"tag_name": "v9.0.0", "html_url": "https://evil.example/download"}), "0.2.0").unwrap();
+        assert_eq!(r["url"], format!("https://github.com/{REPO}/releases"));
+        // Errors: GitHub busy, or a broken answer.
+        assert_eq!(update_info(403, &json!({"message": "rate limit"}), "0.2.0").unwrap_err(), "UPDATE_BUSY");
+        assert_eq!(update_info(503, &serde_json::Value::Null, "0.2.0").unwrap_err(), "UPDATE_BUSY");
+        assert_eq!(update_info(200, &json!({}), "0.2.0").unwrap_err(), "UPDATE_BUSY");
+    }
 }
 
 #[tauri::command]

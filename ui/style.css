@@ -993,3 +993,4 @@ input, textarea, [contenteditable="true"], [contenteditable=""],
   background: color-mix(in srgb, var(--accent) 10%, transparent); opacity: 0; transition: opacity .12s; pointer-events: none; }
 .dock-hint.left { right: auto; left: 8px; }
 .dock-hint.on { opacity: 1; }
+.grow > .small.wrap { white-space: normal; overflow: visible; }

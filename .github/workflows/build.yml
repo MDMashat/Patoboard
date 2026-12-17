@@ -35,4 +35,11 @@ jobs:
 
       - name: Test
         working-directory: src-tauri
-        run: cargo test --locked --lib
+        shell: bash
+        # Failing tests and their messages also become notes on the run (readable without signing in).
+        run: |
+          set -o pipefail
+          cargo test --locked --lib 2>&1 | tee test-output.txt || {
+            grep -E "^test .* FAILED$|panicked at|assertion|left:|right:" test-output.txt | head -40 | sed 's/^/::error title=Test failed::/'
+            exit 1
+          }
