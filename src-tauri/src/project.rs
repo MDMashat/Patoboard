@@ -325,7 +325,10 @@ impl Project {
 
     fn create_board_with_id(&self, id: &str, title: &str) -> io::Result<BoardInfo> {
         let dir = self.board_dir(id)?;
-        let created = util::now_ms();
+        // Boards are listed in the order they were made: a new one is always later than every
+        // board already there, even when several are made within the same millisecond.
+        let last = self.boards()?.iter().map(|b| b.created).max().unwrap_or(0);
+        let created = util::now_ms().max(last + 1);
         util::write_json(
             &dir.join("meta.json"),
             &BoardMeta {
@@ -989,6 +992,16 @@ mod tests {
     #[test]
     fn opening_a_missing_folder_fails() {
         assert!(Project::open(Path::new("/definitely/not/here")).is_err());
+    }
+
+    #[test]
+    fn boards_keep_the_order_they_were_made_in() {
+        let p = Project::open(&temp_folder("p")).unwrap();
+        // Many in a burst (several within one millisecond): still in the order made, Main first.
+        let made: Vec<String> = ["Zeta", "Alpha", "Mid", "Beta", "Omega", "Aardvark"].iter().map(|t| p.create_board(t).unwrap().title).collect();
+        let titles: Vec<String> = p.boards().unwrap().into_iter().map(|b| b.title).collect();
+        assert_eq!(titles[0], "Main");
+        assert_eq!(&titles[1..], &made[..]);
     }
 
     #[test]
