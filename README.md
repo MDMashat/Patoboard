@@ -12,25 +12,34 @@ Your boards and conversations stay on your computer: the AI model runs locally. 
 it on, looking facts up sends search words to Wikipedia, Wikidata, PubMed or OpenAlex; links you paste are
 fetched.)
 
-![Patoboard: the AI drew a café ordering flow, then added a payment check when asked](docs/screenshot.jpg)
+![Patoboard: the AI drew a food delivery app’s architecture from a description](docs/screenshot.jpg)
 
-**Status:** early (version 0.2.0). Used day to day on macOS; Linux and Windows builds are new,
+**Status:** early (version 0.3.0). Used day to day on macOS; Linux and Windows builds are new,
 so expect rough edges there.
 
 ## Download
 
 Get the installer for your computer from [Releases](https://github.com/MDMashat/Patoboard/releases):
 a `.dmg` for macOS (Apple silicon), an `.msi` or `-setup.exe` for Windows, and an `.AppImage`,
-`.deb` or `.rpm` for Linux. The macOS app is not signed yet, so the first time, right-click it and
-choose **Open**. Settings → About tells you when a newer version is out.
+`.deb` or `.rpm` for Linux. The macOS app is not signed yet: the first time, open it, then
+allow it in **System Settings → Privacy & Security → Open Anyway**. Settings → About tells you when a
+newer version is out.
 
 ## What it does
 
 - **A board per idea.** Projects are ordinary folders; each can hold several boards. Files in the
   folder (PDFs, notes, images, code) can be put on the board and previewed.
 - **An AI that draws.** "Design a flowchart of how a payment works", "add a Cancel step after
-  the check", "turn this box into a database". It plans the diagram, picks shapes by meaning
-  (decisions, databases, people…), lays it out so arrows go around shapes (ELK), and you watch its cursor draw. One click undoes its changes.
+  the check", "turn this box into a database". It plans the diagram, picks shapes and arrows by
+  meaning, lays it out so arrows go around shapes (ELK), and you watch its cursor draw. One click undoes
+  its changes.
+- **The right diagram for the question.** Flowcharts with the standard symbols, system architectures,
+  database designs with crow's-foot relations, class diagrams, timelines and mind maps.
+- **Restyle by asking, or by hand.** "Make it look hand-drawn", "give the database a red dashed
+  border"; or use the Format tab: colours, gradients, fonts, arrow ends, text position and effects.
+
+  ![The Format tab: fill, line, text and layout options for the selected shape](docs/screenshot-format.jpg)
+
 - **Code on the board.** Ask for a script or an exact calculation: the AI saves a Python or
   JavaScript file in the project and puts it on the board. It runs only when you click **Run**:
   in the project folder, for at most 30 seconds, and on macOS with no network and no writing
@@ -45,7 +54,7 @@ choose **Open**. Settings → About tells you when a newer version is out.
 - **A conversation per board**, so boards don't mix. A meter shows how much of the model's memory
   the conversation uses and what for, and long conversations are **compacted** automatically so
   they can go on (a switch in Settings).
-- **Arabic and English**, with a full right-to-left layout.
+- **English, Arabic, Spanish and French**, with a full right-to-left layout for Arabic.
 - **Voice input** (Whisper, offline) and **pictures**: a vision model describes an image or
   a selection for the main model.
 - **Updates:** Settings → About checks GitHub for a newer release.
@@ -155,7 +164,7 @@ The result is unsigned, so macOS and Windows ask you to confirm before opening i
 cd src-tauri && cargo test --lib
 ```
 
-The [Build](.github/workflows/build.yml) workflow builds and tests on every push (macOS for now).
+The [Build](.github/workflows/build.yml) workflow builds and tests on every push (macOS, Linux and Windows).
 
 Slower tests that need a real model or the network are skipped by default; for example, a set of
 everyday requests (flowcharts, mind maps, questions, edits, Arabic) checked against a model:
