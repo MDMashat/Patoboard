@@ -1630,12 +1630,31 @@ async function start() {
   await settings.maybeSetup();
   refreshModel();
   renderScope();
-  // Settings → Board & app → "Check for updates at start" (off unless turned on).
-  if (state.settings.update_check) {
-    invoke('check_update').then((u) => {
-      if (u?.newer) setStatus(t('Patoboard {v} is available: Settings → About', { v: u.latest }));
-    }).catch(() => {});
+  // Settings → Board & app → "Check for updates at start" (on unless turned off).
+  if (state.settings.check_updates !== false) {
+    invoke('check_update').then((u) => { if (u?.newer) showUpdate(u); }).catch(() => {});
   }
+}
+
+const UPDATE_LATER = 'patoboard-update-later'; // { v, at }: the version put off, and when
+const WEEK = 7 * 24 * 60 * 60 * 1000;
+
+/** The "new version" notice over the board. "Later" puts that version off for a week. */
+function showUpdate(u) {
+  let put = null;
+  try { put = JSON.parse(localStorage.getItem(UPDATE_LATER)); } catch { /* not put off */ }
+  if (put?.v === u.latest && Date.now() - put.at < WEEK) return;
+  const box = $('update-notice');
+  const close = () => { box.hidden = true; };
+  $('update-text').textContent = t('Patoboard {v} is available', { v: u.latest });
+  $('update-get').onclick = () => {
+    invoke('open_url', { url: u.url }).then(close).catch((e) => setStatus(String(e)));
+  };
+  $('update-later').onclick = () => {
+    localStorage.setItem(UPDATE_LATER, JSON.stringify({ v: u.latest, at: Date.now() }));
+    close();
+  };
+  box.hidden = false;
 }
 start();
 

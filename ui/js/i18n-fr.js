@@ -465,7 +465,7 @@ export const FR = {
   "Patoboard needs llama.cpp to run models. It is a small download.": "Patoboard a besoin de llama.cpp pour exécuter les modèles. C’est un petit téléchargement.",
   "Patoboard opens the project you had open when you quit.": "Patoboard ouvre le projet qui était ouvert quand vous avez quitté.",
   "Patoboard runs models with llama.cpp. It is a small download (about 18 MB) from llama.cpp’s GitHub releases.": "Patoboard exécute les modèles avec llama.cpp. C’est un petit téléchargement (environ 18 Mo) depuis les versions de llama.cpp sur GitHub.",
-  "Patoboard {v} is available: Settings → About": "Patoboard {v} est disponible : Réglages → À propos",
+  "Patoboard {v} is available": "Patoboard {v} est disponible",
   "Patoboard’s AI engine (about 18 MB) will be downloaded too.": "Le moteur d’IA de Patoboard (environ 18 Mo) sera aussi téléchargé.",
   "Patoboard’s data (.pboard)": "Données de Patoboard (.pboard)",
   "Pause": "Pause",

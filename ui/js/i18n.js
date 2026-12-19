@@ -214,7 +214,7 @@ const AR = {
   'Patoboard opens the project you had open when you quit.': 'يفتح Patoboard المشروع الذي كان مفتوحًا عند الإغلاق.',
   'Check for updates at start': 'البحث عن تحديثات عند البدء',
   'Asks GitHub whether a newer version is out (only the request leaves your computer).': 'يسأل GitHub إن كان هناك إصدار أحدث (لا يغادر جهازك إلا هذا الطلب).',
-  'Patoboard {v} is available: Settings → About': 'الإصدار {v} من Patoboard متاح: الإعدادات ← حول',
+  'Patoboard {v} is available': 'الإصدار {v} من Patoboard متاح',
   'Make these changes to the board?': 'هل تُجري هذه التغييرات على اللوحة؟',
   'Changes made': 'تمّت التغييرات',
   'Changes skipped': 'تم تخطي التغييرات',

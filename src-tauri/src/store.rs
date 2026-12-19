@@ -79,8 +79,10 @@ pub struct Settings {
     pub duck_motion: bool,
     /// Open the last project again when Patoboard starts.
     pub reopen_last: bool,
-    /// Look for a newer version on GitHub when Patoboard starts.
-    pub update_check: bool,
+    /// Look for a newer version on GitHub when Patoboard starts. Up to 0.3.0 this was
+    /// `update_check`, off by default and saved as off in everyone's settings; under its new
+    /// name it starts on for them too.
+    pub check_updates: bool,
 }
 
 impl Default for Settings {
@@ -116,7 +118,7 @@ impl Default for Settings {
             ui_scale: "normal".into(),
             duck_motion: true,
             reopen_last: true,
-            update_check: false,
+            check_updates: true,
         }
     }
 }
@@ -175,6 +177,16 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn update_check_starts_on_and_stays_off_once_turned_off() {
+        // Settings saved by 0.3.0, where "off" was only the default.
+        let old: Settings = serde_json::from_str(r#"{"theme":"dark","update_check":false}"#).unwrap();
+        assert!(old.check_updates);
+        assert_eq!(old.theme, "dark");
+        let off = serde_json::to_string(&Settings { check_updates: false, ..old }).unwrap();
+        assert!(!serde_json::from_str::<Settings>(&off).unwrap().check_updates);
+    }
 
     #[test]
     fn round_trips_projects_and_settings() {

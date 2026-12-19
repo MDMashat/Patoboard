@@ -57,7 +57,8 @@ newer version is out.
 - **English, Arabic, Spanish and French**, with a full right-to-left layout for Arabic.
 - **Voice input** (Whisper, offline) and **pictures**: a vision model describes an image or
   a selection for the main model.
-- **Updates:** Settings → About checks GitHub for a newer release.
+- **Updates:** at start, Patoboard asks GitHub whether a newer release is out and shows a
+  Download button if so. Settings → Board & app turns this off; Settings → About checks any time.
 - **History** of every board, **presentation mode**, **templates**, **export** (PNG, SVG, PDF,
   board files) and a **⌘K** menu for everything.
 - **Claude Code / MCP:** an optional local MCP server lets agents such as Claude Code read and

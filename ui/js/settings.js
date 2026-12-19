@@ -505,7 +505,7 @@ function lookOptions(s) {
     el('section', { class: 'set-section' },
       el('h3', {}, t('Start-up')),
       row(toggle('reopen_last', true), 'Reopen the last project', 'Patoboard opens the project you had open when you quit.'),
-      row(toggle('update_check', false), 'Check for updates at start', 'Asks GitHub whether a newer version is out (only the request leaves your computer).')));
+      row(toggle('check_updates', true), 'Check for updates at start', 'Asks GitHub whether a newer version is out (only the request leaves your computer).')));
 }
 
 // ----- About -----------------------------------------------------------------
