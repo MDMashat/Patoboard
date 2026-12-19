@@ -14,7 +14,7 @@ fetched.)
 
 ![Patoboard: the AI drew a food delivery app’s architecture from a description](docs/screenshot.jpg)
 
-**Status:** early (version 0.3.0). Used day to day on macOS; Linux and Windows builds are new,
+**Status:** early (version 0.3.1). Used day to day on macOS; Linux and Windows builds are new,
 so expect rough edges there.
 
 ## Download
@@ -22,7 +22,7 @@ so expect rough edges there.
 Get the installer for your computer from [Releases](https://github.com/MDMashat/Patoboard/releases):
 a `.dmg` for macOS (Apple silicon), an `.msi` or `-setup.exe` for Windows, and an `.AppImage`,
 `.deb` or `.rpm` for Linux. The macOS app is not signed yet: the first time, open it, then
-allow it in **System Settings → Privacy & Security → Open Anyway**. Settings → About tells you when a
+allow it in **System Settings → Privacy & Security → Open Anyway**. Patoboard tells you when a
 newer version is out.
 
 ## What it does

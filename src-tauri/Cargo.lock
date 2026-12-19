@@ -2858,7 +2858,7 @@ dependencies = [
 
 [[package]]
 name = "patoboard"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "flate2",
  "git2",

@@ -1,6 +1,6 @@
 [package]
 name = "patoboard"
-version = "0.3.0"
+version = "0.3.1"
 description = "Patoboard: a whiteboard with a local AI"
 authors = ["Mouhamad D. Mashat"]
 edition = "2021"
